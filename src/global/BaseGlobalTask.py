@@ -1,6 +1,7 @@
 import os
 import re
 import time
+from collections import Counter
 
 import cv2
 import pywintypes
@@ -181,7 +182,7 @@ DUMP_FOLDER = 'debug_frames'
 # finished run still shows which flows never got a turn.
 WAITING = 'Waiting'
 RUNNING = 'Running'
-OFF = 'Off'
+DISABLED = 'Disabled'
 # How a flow ended, first word of its row. Ended early is `stop_flow` - a reason was given, which may be nothing to do rather than a problem.
 DONE = 'Done'
 ENDED_EARLY = 'Ended early'
@@ -192,6 +193,8 @@ LOG = 'Log'
 CURRENT_TASK = 'current_task'
 # What the Log row holds until the first line is logged, so it is seeded above the flow rows rather than appended below them.
 UNREAD = '-'
+# How a composed run's flows have ended so far, counted by the words above, such as "3 done, 1 failed".
+SUMMARY = 'Summary'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
 
@@ -274,6 +277,9 @@ class BaseGlobalTask(BaseGfTask):
 
     # Whether the running flow gave up through `stop_flow`, which makes its row read Ended early rather than Done.
     flow_ended_early = False
+
+    # How the last flow ended, for the Summary row.
+    flow_status = DONE
 
     # //////////////////////////////////////////////////////////////////////////////////////////////////
     # //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -873,10 +879,12 @@ class BaseGlobalTask(BaseGfTask):
         """
         if LOG not in self.info:
             self.info_set(LOG, UNREAD)
+        self.info_set(SUMMARY, UNREAD)
         for key, _, _ in flows:
-            self.info_set(key, WAITING if self.config.get(key) else OFF)
+            self.info_set(key, WAITING if self.config.get(key) else DISABLED)
         self.ensure_main(recheck_time=START_RECHECK, time_out=START_TIME_OUT)
         failed = []
+        ended = Counter()
         for key, method, _ in flows:
             if not self.config.get(key):
                 continue
@@ -891,12 +899,16 @@ class BaseGlobalTask(BaseGfTask):
                 # one dropped OCR word is enough - and `go_home` opens with two clicks and their sleeps.
                 if not self.is_main(esc=False):
                     self.go_home()
+            ended[self.flow_status] += 1
+            self.info_set(SUMMARY, ', '.join(f'{ended[status]} {status.lower()}' for status in (DONE, ENDED_EARLY, FAILED) if ended[status]))
         self.leave_parked_screen()
         ending = f'finished, but these stopped early: {", ".join(failed)}.' if failed else 'complete.'
         self.log_info(f'{label} {ending}', notify=True)
 
     def run_flow(self, key, method):
         """Run one flow and keep its Info row up to date: Running while it goes, then how it ended, how long it took, and what it reported.
+
+        A flow that raised has the reason on a line of its own. How it ended is left in `flow_status`.
 
         Args:
             key: The flow's toggle name, which is also its row's name.
@@ -909,7 +921,7 @@ class BaseGlobalTask(BaseGfTask):
         self.flow_lines = []
         self.flow_ended_early = False
         started = time.monotonic()
-        status = DONE
+        status, reason = DONE, ''
         try:
             getattr(self, method)()
             if self.flow_ended_early:
@@ -919,12 +931,13 @@ class BaseGlobalTask(BaseGfTask):
             raise
         except Exception as error:
             status = FAILED
-            self.flow_lines.append((str(error.args[0]) if error.args else '') or type(error).__name__)
+            reason = sentence((str(error.args[0]) if error.args else '') or type(error).__name__)
             raise
         finally:
             lines = ' '.join(dict.fromkeys(filter(None, map(sentence, self.flow_lines))))
             self.flow_lines = None
-            self.info_set(key, f'{status} in {clock(time.monotonic() - started)}.' + (f' {lines}' if lines else ''))
+            self.flow_status = status
+            self.info_set(key, f'{status} in {clock(time.monotonic() - started)}' + (f': {lines}' if lines else '') + (f'\n{reason}' if reason else ''))
 
     def keep_flow_line(self, message):
         """Keep a desktop-notification line for the running flow's Info row. Does nothing between flows.
