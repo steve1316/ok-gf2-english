@@ -79,8 +79,9 @@ EVENT_BATTLE_TIME_OUT = 900
 BANNER_SLOTS = 'Event Banner Slots'
 BANNER_SLOTS_DEFAULT = '1'
 BANNER_SLOTS_TEXT = (
-    'Which of the home screen banners hold the events to run, counting from the top. "1" for the top banner, "2" when the event sits below another one, '
-    f'"1,2" or "2,3" when two events are running at once. Up to {EVENT_SLOTS}, opened in the order given.'
+    'Which of the home screen banners hold the events to run, counting from the top.\n'
+    '"1" for the top banner, "2" when the event sits below another one, "1,2" or "2,3" when two events are running at once.\n'
+    f'Up to {EVENT_SLOTS}, opened in the order given.'
 )
 
 # Named once because Claim Free Packs checks it to decide whether to leave the shop open for the Wishlist.
@@ -94,14 +95,14 @@ FLOWS = (
     # every flow that fights comes later - Start Loop waits out the whole in-game Loop, and Run Event
     # Supply auto-battles as well. Running this last spent the day's buffs on nothing.
     ('Crew Deck', 'crew_deck',
-     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen. Walks there on a timer, so the walk settings below may need adjusting.'),
+     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen.\nWalks there on a timer, so the walk settings below may need adjusting.'),
     ('Claim Free Packs', 'shopping',
      'Claims the shop supply boxes that are currently free.'),
     # Straight after the free packs, which leave the shop open for it rather than going home in between.
     (WISHLIST_FLOW, 'buy_wishlist',
-     'Buys everything waiting in the shop Wishlist, one in-game shop at a time. Spends in-game currency, never real money, and only on what is already on the Wishlist.'),
+     'Buys everything waiting in the shop Wishlist, one in-game shop at a time.\nSpends in-game currency, never real money, and only on what is already on the Wishlist.'),
     ('Run Event Supply', 'run_event_supply',
-     'Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can. Which home screen banners to open is set below.'),
+     'Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can.\nWhich home screen banners to open is set below.'),
     ('Claim Boundary Push Rewards', 'claim_boundary_push',
      'Collects the Breakthrough rewards under Commissions.'),
     # Last, because it is the only flow that parks the run - up to `LOOP_TIME_OUT` seconds watching a static
@@ -373,7 +374,7 @@ WALK_OPTIONS = (
     ('Tea Time Walk', '0.636-1.25-0.495',
      'How long to hold each movement key walking from the Crew Deck entrance to the coffee machine, as left-forward-right in seconds.'),
     ('Delicious Cuisine Walk', '0.747',
-     'How long to hold the back key walking from the Crew Deck entrance to the kitchen, in seconds. A tap right follows it.'),
+     'How long to hold the back key walking from the Crew Deck entrance to the kitchen, in seconds.\nA tap right follows it.'),
     ('Water Flower Walk', '0.95-1.03-3.08',
      'How long to hold each movement key walking from the Crew Deck entrance to the flower pot, as right-back-right in seconds.'),
 )
@@ -383,8 +384,8 @@ WALK_OPTIONS = (
 # until someone has actually moved it. The other two stations are always worth visiting and take no toggle.
 STATION_TOGGLES = (
     ('Water Flower', False,
-     'Waters the flower pot for its daily growth. Move the pot to the Hangar Passage first - the walk is timed from there, and the bot will walk into '
-     'empty space if the pot is still in the Armory Passage.'),
+     'Waters the flower pot for its daily growth.\n'
+     'Move the pot to the Hangar Passage first - the walk is timed from there, and the bot will walk into empty space if the pot is still in the Armory Passage.'),
 )
 
 # How long to give a screen to appear after the click that opens it. These waits re-read flat out, so a
@@ -746,6 +747,10 @@ class GlobalDailyTask(BaseGlobalTask):
         self.config_description.update({key: description for key, _, description in WALK_OPTIONS + STATION_TOGGLES})
         self.default_config[BANNER_SLOTS] = BANNER_SLOTS_DEFAULT
         self.config_description[BANNER_SLOTS] = BANNER_SLOTS_TEXT
+        # Setting -> the switches it is locked without, for `src.row_locks`.
+        toggles = {station.config_key: station.toggle for station in STATIONS if station.toggle}
+        self.config_needs = {key: ('Crew Deck', *filter(None, [toggles.get(key)])) for key, _, _ in WALK_OPTIONS + STATION_TOGGLES}
+        self.config_needs[BANNER_SLOTS] = ('Run Event Supply',)
         # Group each setting under the flow that reads it. On the Global tasks that is what keeps a single-flow
         # task down to its own flow's settings. It does not hide anything on the daily itself - that would
         # need the framework's `config_type` sub-configs, which no Global task sets up.
