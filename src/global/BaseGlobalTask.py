@@ -7,7 +7,7 @@ import cv2
 import pywintypes
 import win32api
 
-from ok import CaptureException, FinishedException, TaskDisabledException
+from ok import Box, CaptureException, FinishedException, TaskDisabledException
 from src.data.FeatureList import FeatureList as fL
 from src.core.BaseGfTask import BaseGfTask
 
@@ -172,6 +172,9 @@ POLL_MIN_INTERVAL = 1
 # by the time this is reached the action it belonged to has already happened - only the cursor is owed.
 CURSOR_RESTORE_SECONDS = 15
 CURSOR_RESTORE_INTERVAL = 0.5
+
+# Seconds a key is held before the Log row says how long, since a walk holds its keys and a menu only taps them.
+HELD_KEY = 0.3
 
 # Where `dump_screen` keeps its frames. Deliberately not the screenshots folder, which the framework
 # empties on every start - a frame saved to diagnose a problem is worthless if the next run deletes it
@@ -381,20 +384,23 @@ class BaseGlobalTask(BaseGfTask):
                 self.sleep(CURSOR_RESTORE_INTERVAL)
         self.log_info(f'{label}: the cursor could not be put back within {CURSOR_RESTORE_SECONDS}s, leaving it where it is')
 
-    def send_key(self, *args, **kwargs):
-        """Send a key, surviving the cursor being fought over.
+    def send_key(self, key, *args, **kwargs):
+        """Send a key, naming it on the Log row and surviving the cursor being fought over.
 
         Args:
-            *args: Passed through.
+            key: The key.
+            *args: Passed through, the first being how long to hold the key.
             **kwargs: Passed through.
 
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
-        return self.despite_cursor_error(super().send_key, 'send_key', *args, **kwargs)
+        held = kwargs.get('down_time', args[0] if args else 0)
+        self.log_info(f'Holding {str(key).upper()} for {held}s' if held >= HELD_KEY else f'Pressing {str(key).title()}')
+        return self.despite_cursor_error(super().send_key, 'send_key', key, *args, **kwargs)
 
     def click(self, *args, **kwargs):
-        """Click, surviving the cursor being fought over.
+        """Click, saying where on the Log row and surviving the cursor being fought over.
 
         Args:
             *args: Passed through.
@@ -403,6 +409,11 @@ class BaseGlobalTask(BaseGfTask):
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
+        x, y = (*args, 0, 0)[:2] if args else (kwargs.get('x', 0), kwargs.get('y', 0))
+        # A `Box` or a fraction of the screen comes back through here as pixels, so only that pass is logged.
+        if not isinstance(x, (Box, list)) and (x >= 1 or y >= 1):
+            name = kwargs.get('name')
+            self.log_info(f'Clicking "{name}"' if name else f'Clicking at ({x / self.width:.3f}, {y / self.height:.3f})')
         return self.despite_cursor_error(super().click, 'click', *args, **kwargs)
 
     def wait_click_ocr(self, *args, after_sleep=0, pause=BUTTON_PAUSE, **kwargs):
@@ -444,6 +455,7 @@ class BaseGlobalTask(BaseGfTask):
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
+        self.log_info('Swiping')
         try:
             return super().swipe(*args, **kwargs)
         except pywintypes.error as error:
