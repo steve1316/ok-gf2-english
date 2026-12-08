@@ -8,7 +8,7 @@ copy of any navigation to drift out of sync.
 from src.region import CHECKS_GROUP, CHECKS_ICON
 from src.task_icons import TEAL, two_tone
 
-from .BaseGlobalTask import COMMISSIONS, LOG, RESULT, START_RECHECK, START_TIME_OUT, UNREAD, WAITING
+from .BaseGlobalTask import COMMISSIONS, ELAPSED, LOG, RESULT, START_RECHECK, START_TIME_OUT, UNREAD, WAITING
 from .GlobalDailyTask import BOXES_CLAIMED, EVENTS_RUN, REWARDS_AT_START, SHOPS_BOUGHT, STATIONS_VISITED, GlobalDailyTask
 from .GlobalDailyTask import FLOWS as DAILY_FLOWS
 from .GlobalWeeklyTask import ATTEMPTS_AT_START, GlobalWeeklyTask
@@ -71,6 +71,14 @@ class _SingleFlow:
         # Global Daily's first-run checklist is about the whole run, not one flow.
         self.instructions = None
         self.support_schedule_task = False
+
+    def info_preview(self):
+        """List the rows a run fills, all still empty.
+
+        Returns:
+            The elapsed, Log and Result rows, then the flow's counts.
+        """
+        return dict.fromkeys((ELAPSED, LOG, RESULT, *self.counts), UNREAD)
 
     def run(self):
         """Run the one flow this task exists for, starting from the home screen.

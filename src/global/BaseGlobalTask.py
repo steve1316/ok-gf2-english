@@ -280,6 +280,9 @@ class BaseGlobalTask(BaseGfTask):
     # Whether the running flow gave up through `stop_flow`, which makes its row read Ended early rather than Done.
     flow_ended_early = False
 
+    # The `FLOWS` table given to `register_flows`, for the rows shown before a run.
+    flows = ()
+
     # True on a task that runs one flow, which shows that flow's counts as rows of their own.
     tally_rows = False
 
@@ -868,8 +871,20 @@ class BaseGlobalTask(BaseGfTask):
         Args:
             flows: The module's `FLOWS` table of (config key, method name, settings text).
         """
+        self.flows = flows
         self.default_config.update({key: True for key, _, _ in flows})
         self.config_description.update({key: description for key, _, description in flows})
+
+    def info_preview(self):
+        """Give the rows the Info tab shows before the task has any of its own, for `src.info_table`.
+
+        Returns:
+            The elapsed, Log and Summary rows, then a row per flow, empty or marked disabled. Empty for a task without flows.
+        """
+        if not self.flows:
+            return {}
+        rows = {key: UNREAD if self.config.get(key) else DISABLED for key, _, _ in self.flows}
+        return {**dict.fromkeys((ELAPSED, LOG, SUMMARY), UNREAD), **rows}
 
     def run_flows(self, flows, label):
         """Run each flow whose toggle is on, in table order, starting from the home screen.
