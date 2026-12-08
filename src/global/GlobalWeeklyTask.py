@@ -33,6 +33,10 @@ PERIODIC_RETURNS = re.compile(r'Periodic', re.I)
 # are spent watching for the popup instead, which ends as soon as the popup is up rather than always.
 PERIODIC_POPUP_TIME_OUT = 8
 
+# The counts these flows show as rows on their single-flow tasks.
+ATTEMPTS_AT_START = 'Attempts used at start'
+REWARDS_AT_START = 'Rewards at start'
+
 # The flows this task performs: (config key, method, settings text). See `GlobalDailyTask.FLOWS`.
 FLOWS = (
     ('Run Boss Fight', 'boss_fight',
@@ -81,6 +85,8 @@ class GlobalWeeklyTask(BaseGlobalTask):
         # clicked between them, so it is the same pixels either way.
         card = self.ocr(log=True)
         attempts = self.read_counter_under(BOSS_FIGHT, boxes=card)
+        if attempts:
+            self.tally(ATTEMPTS_AT_START, f'{attempts[0]}/{attempts[1]}')
         if attempts is None:
             # Said out loud rather than passed over, so a failed read does not get reported as a game state.
             self.log_info('Could not read the Boss Fight attempts, so going on to look.')
@@ -111,6 +117,8 @@ class GlobalWeeklyTask(BaseGlobalTask):
         # between them, so it is the same pixels either way.
         card = self.ocr(log=True)
         rewards = self.read_counter_under(REWARDS, boxes=card)
+        if rewards:
+            self.tally(REWARDS_AT_START, f'{rewards[0]}/{rewards[1]}')
         if rewards is None:
             # Said out loud rather than passed over, so a failed read does not get reported as a game state.
             self.log_info('Could not read the Peak Value reward tally, so going on to look.')

@@ -111,6 +111,13 @@ FLOWS = (
      'Opens the Dispatch Room and starts the in-game Loop automation, then waits for it to finish.'),
 )
 
+# The counts these flows show as rows on their single-flow tasks.
+BOXES_CLAIMED = 'Boxes claimed'
+SHOPS_BOUGHT = 'Shops bought from'
+EVENTS_RUN = 'Events run'
+REWARDS_AT_START = 'Rewards at start'
+STATIONS_VISITED = 'Stations visited'
+
 # Flows that stay switched off until they are asked for. Buy Wishlist Items because it is the only flow
 # that spends anything, and spending on the first run after an update is not something to decide on
 # someone's behalf.
@@ -816,6 +823,7 @@ class GlobalDailyTask(BaseGlobalTask):
             # reading before giving up - it is where the daily box used to be claimed from.
             self.log_info('Could not open the Quality Selection category, claiming from the page the shop is on instead.')
             claimed += self.claim_free_boxes()
+        self.tally(BOXES_CLAIMED, claimed)
         self.log_info(f'claimed {claimed} free supply box(es)', notify=True)
         if self.config.get(WISHLIST_FLOW):
             # Parked rather than left as is, so a run that ends here still finishes at home.
@@ -939,6 +947,7 @@ class GlobalDailyTask(BaseGlobalTask):
                 continue
             if self.purchase_category(category.pattern):
                 bought += 1
+        self.tally(SHOPS_BOUGHT, f'{bought} of {len(flagged)}')
         self.log_info(f'bought from {bought} of {len(flagged)} Wishlist category(ies)', notify=True)
         self.go_home()
 
@@ -1029,9 +1038,12 @@ class GlobalDailyTask(BaseGlobalTask):
         except ValueError:
             self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping Event Supply.', notify=True)
             return
+        ran = 0
         for slot in slots:
             self.log_info(f'opening the event banner in slot {slot}')
-            self.event_supply_slot(slot)
+            # `stop_flow` returns False, and a slot that ran through returns nothing.
+            ran += self.event_supply_slot(slot) is not False
+            self.tally(EVENTS_RUN, f'{ran} of {len(slots)}')
 
     def event_supply_slot(self, slot):
         """Run one banner's event, from the home screen back to it.
@@ -1187,6 +1199,8 @@ class GlobalDailyTask(BaseGlobalTask):
         # same pixels either way.
         card = self.ocr(log=True)
         progress = self.read_counter_under(REWARD_PROGRESS, boxes=card)
+        if progress:
+            self.tally(REWARDS_AT_START, f'{progress[0]}/{progress[1]}')
         if progress is None:
             # Said out loud rather than passed over. Going on from here reaches a Crystal Collection that
             # is not there and reports nothing to collect, which reads as a game state rather than as the
@@ -1277,6 +1291,7 @@ class GlobalDailyTask(BaseGlobalTask):
                 self.log_info(f'{station.label}: its buff is already up, so not walking to it.', notify=True)
             else:
                 todo.append((station, times))
+        visited = 0
         for position, (station, times) in enumerate(todo):
             entry = self.walk_to_station(station, times)
             # One retry from a known spot. A second miss means the walk setting itself is off, which walking it again will not fix.
@@ -1287,6 +1302,8 @@ class GlobalDailyTask(BaseGlobalTask):
                 self.log_info(f'{station.label}: no prompt after walking, so the walk did not end within reach. Adjust the walk setting.', notify=True)
                 self.dump_screen(f'crew_deck_{station.label}_no_prompt')
             opened = bool(entry) and self.open_station(station, entry)
+            visited += bool(opened)
+            self.tally(STATIONS_VISITED, f'{visited} of {len(wanted)}')
             # Nothing follows the last one, so walking home would be held keys spent on nothing before
             # backing out anyway.
             if position == len(todo) - 1:

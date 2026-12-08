@@ -8,11 +8,11 @@ copy of any navigation to drift out of sync.
 from src.region import CHECKS_GROUP, CHECKS_ICON
 from src.task_icons import TEAL, two_tone
 
-from .BaseGlobalTask import COMMISSIONS, START_RECHECK, START_TIME_OUT
+from .BaseGlobalTask import COMMISSIONS, LOG, RESULT, START_RECHECK, START_TIME_OUT, UNREAD, WAITING
+from .GlobalDailyTask import BOXES_CLAIMED, EVENTS_RUN, REWARDS_AT_START, SHOPS_BOUGHT, STATIONS_VISITED, GlobalDailyTask
 from .GlobalDailyTask import FLOWS as DAILY_FLOWS
-from .GlobalDailyTask import GlobalDailyTask
+from .GlobalWeeklyTask import ATTEMPTS_AT_START, GlobalWeeklyTask
 from .GlobalWeeklyTask import FLOWS as WEEKLY_FLOWS
-from .GlobalWeeklyTask import GlobalWeeklyTask
 
 
 def _strip_flow_toggles(task, flows):
@@ -49,6 +49,10 @@ class _SingleFlow:
     flow = None
     summary = None
     icon_name = None
+    # The rows the flow's `tally` calls fill, listed from the start so the table does not grow as it goes.
+    counts = ()
+    # One flow has the table to itself, so its counts get rows of their own.
+    tally_rows = True
 
     def __init__(self, *args, **kwargs):
         """Build the task, then strip the settings that belong to the flows it will not run.
@@ -74,8 +78,10 @@ class _SingleFlow:
         Deliberately not `run_flows`, which steps over a flow that raises so the flows behind it still get a turn. There is nothing behind this one, and these
         tasks exist to show a failure rather than absorb it - the raise has to reach the executor, which is what puts the error and its screenshot on screen.
         """
+        for row, value in ((LOG, UNREAD), (RESULT, WAITING), *((label, UNREAD) for label in self.counts)):
+            self.info_set(row, value)
         self.ensure_main(recheck_time=START_RECHECK, time_out=START_TIME_OUT)
-        self.run_flow(self.name, self.flow)
+        self.run_flow(self.name, self.flow, row=RESULT)
         # A flow that stopped early may have parked on a screen for a flow behind it, and here there is none.
         self.leave_parked_screen()
         self.log_info(f'{self.name} finished.', notify=True)
@@ -144,6 +150,7 @@ class RunShop(_SingleDailyFlow):
     """Claims the shop supply boxes that are currently free."""
 
     flow = 'shopping'
+    counts = (BOXES_CLAIMED,)
     icon_name = 'free-packs'
     summary = 'Claims the shop supply boxes that are currently free.'
 
@@ -152,6 +159,7 @@ class RunWishlist(_SingleDailyFlow):
     """Buys everything waiting in the shop Wishlist. Spends in-game currency, so it acts on its own account rather than only reporting."""
 
     flow = 'buy_wishlist'
+    counts = (SHOPS_BOUGHT,)
     icon_name = 'wishlist'
     summary = 'Buys everything on the shop Wishlist.'
 
@@ -160,6 +168,7 @@ class RunEventSupply(_SingleDailyFlow):
     """Auto-battles the last Supply stage of the current event. Spends Expenditure."""
 
     flow = 'run_event_supply'
+    counts = (EVENTS_RUN,)
     icon_name = 'event-supply'
     summary = 'Auto-battles the last Supply stage of each running event.'
 
@@ -168,6 +177,7 @@ class RunBoundaryPush(_SingleDailyFlow):
     """Collects the Breakthrough rewards under Regular Commissions."""
 
     flow = 'claim_boundary_push'
+    counts = (REWARDS_AT_START,)
     icon_name = 'boundary-push'
     summary = 'Collects the Breakthrough rewards under Commissions.'
 
@@ -179,6 +189,7 @@ class RunCrewDeck(_SingleDailyFlow):
     """
 
     flow = 'crew_deck'
+    counts = (STATIONS_VISITED,)
     icon_name = 'crew-deck'
     summary = 'Makes the drink, cooks the dish, and waters the flower if that is switched on.'
 
@@ -187,6 +198,7 @@ class RunBossFight(_SingleWeeklyFlow):
     """Spends the remaining Boss Fight attempts through the game's own Auto Mode. Costs Expenditure."""
 
     flow = 'boss_fight'
+    counts = (ATTEMPTS_AT_START,)
     icon_name = 'boss-fight'
     summary = 'Uses the remaining Boss Fight attempts through Auto Mode.'
 
@@ -195,5 +207,6 @@ class RunPeakValue(_SingleWeeklyFlow):
     """Collects the Peak Value Assessment rewards."""
 
     flow = 'claim_peak_value'
+    counts = (REWARDS_AT_START,)
     icon_name = 'peak-value'
     summary = 'Collects the Peak Value Assessment rewards.'

@@ -195,6 +195,8 @@ CURRENT_TASK = 'current_task'
 UNREAD = '-'
 # How a composed run's flows have ended so far, counted by the words above, such as "3 done, 1 failed".
 SUMMARY = 'Summary'
+# A single-flow task's row for how its flow ended, in place of a row named after the flow.
+RESULT = 'Result'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
 
@@ -277,6 +279,9 @@ class BaseGlobalTask(BaseGfTask):
 
     # Whether the running flow gave up through `stop_flow`, which makes its row read Ended early rather than Done.
     flow_ended_early = False
+
+    # True on a task that runs one flow, which shows that flow's counts as rows of their own.
+    tally_rows = False
 
     # How the last flow ended, for the Summary row.
     flow_status = DONE
@@ -905,7 +910,7 @@ class BaseGlobalTask(BaseGfTask):
         ending = f'finished, but these stopped early: {", ".join(failed)}.' if failed else 'complete.'
         self.log_info(f'{label} {ending}', notify=True)
 
-    def run_flow(self, key, method):
+    def run_flow(self, key, method, row=None):
         """Run one flow and keep its Info row up to date: Running while it goes, then how it ended, how long it took, and what it reported.
 
         A flow that raised has the reason on a line of its own. How it ended is left in `flow_status`.
@@ -913,11 +918,13 @@ class BaseGlobalTask(BaseGfTask):
         Args:
             key: The flow's toggle name, which is also its row's name.
             method: The name of the method that performs it.
+            row: The Info row to keep, or None for the one named after the flow.
 
         Raises:
             Exception: Whatever the flow raised, once its row says so. `run_flows` steps over it, a single-flow task lets it reach the executor.
         """
-        self.info_set(key, RUNNING)
+        row = row or key
+        self.info_set(row, RUNNING)
         self.flow_lines = []
         self.flow_ended_early = False
         started = time.monotonic()
@@ -937,7 +944,17 @@ class BaseGlobalTask(BaseGfTask):
             lines = ' '.join(dict.fromkeys(filter(None, map(sentence, self.flow_lines))))
             self.flow_lines = None
             self.flow_status = status
-            self.info_set(key, f'{status} in {clock(time.monotonic() - started)}' + (f': {lines}' if lines else '') + (f'\n{reason}' if reason else ''))
+            self.info_set(row, f'{status} in {clock(time.monotonic() - started)}' + (f': {lines}' if lines else '') + (f'\n{reason}' if reason else ''))
+
+    def tally(self, label, value):
+        """Show one of the running flow's counts as a row of its own. Does nothing on a composed run, whose flow rows say it in words.
+
+        Args:
+            label: The count's row, such as "Boxes claimed".
+            value: The count as that row shows it.
+        """
+        if self.tally_rows:
+            self.info_set(label, str(value))
 
     def keep_flow_line(self, message):
         """Keep a desktop-notification line for the running flow's Info row. Does nothing between flows.
