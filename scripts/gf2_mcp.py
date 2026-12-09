@@ -65,7 +65,7 @@ def ping():
     """Tell the debug run this bridge is alive, for as long as Claude Code keeps it open. Any failure is ignored, so the pings never stop."""
     while True:
         with contextlib.suppress(Exception):
-            call("status")
+            call("ping")
         time.sleep(HEARTBEAT)
 
 
