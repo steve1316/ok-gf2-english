@@ -2,8 +2,10 @@
 
 Global Daily and Global Weekly run several flows back to back, which is what you want day to day but not while checking whether a single flow works. Each
 task here runs exactly one, with no toggles to set - clicking it does that flow and nothing else. They reuse the flow methods directly, so there is no second
-copy of any navigation to drift out of sync.
+copy of any navigation to drift out of sync. The settings a flow reads are Global Daily's own values, so there is one saved value for both.
 """
+
+from collections.abc import MutableMapping
 
 from src.region import CHECKS_GROUP, CHECKS_ICON
 from src.task_icons import TEAL, two_tone
@@ -35,6 +37,96 @@ def _strip_flow_toggles(task, flows):
             if method != task.flow:
                 task.default_config.pop(nested, None)
                 task.config_description.pop(nested, None)
+
+
+class SharedSettings(MutableMapping):
+    """One flow's settings as its single-flow task shows them: a window onto Global Daily's config, so there is one saved value for both."""
+
+    def __init__(self, source, defaults):
+        """Take the keys to show.
+
+        Args:
+            source: Returns Global Daily's config. Called on each use, since the config loads after the tasks are built.
+            defaults: The flow's setting keys and their default values, in the order the card shows them.
+        """
+        self.source = source
+        self.defaults = defaults
+
+    def __getitem__(self, key):
+        """Read one of the flow's settings.
+
+        Args:
+            key: The config key.
+
+        Returns:
+            Global Daily's saved value.
+
+        Raises:
+            KeyError: The key is not one of this flow's, so a flow never sees a Global Daily toggle through here.
+        """
+        if key not in self.defaults:
+            raise KeyError(key)
+        return self.source()[key]
+
+    def __setitem__(self, key, value):
+        """Save a setting to Global Daily's config.
+
+        Args:
+            key: The config key.
+            value: The new value, from the settings card.
+        """
+        self.source()[key] = value
+
+    def __delitem__(self, key):
+        """Refuse to drop a setting, which would take it from Global Daily.
+
+        Args:
+            key: The config key.
+
+        Raises:
+            TypeError: Always.
+        """
+        raise TypeError(f'{key} belongs to Global Daily')
+
+    def __iter__(self):
+        """List the flow's setting keys.
+
+        Returns:
+            An iterator over the keys.
+        """
+        return iter(self.defaults)
+
+    def __len__(self):
+        """Count the flow's settings.
+
+        Returns:
+            How many there are.
+        """
+        return len(self.defaults)
+
+    def has_user_config(self):
+        """Tell the framework's settings card there are rows to show.
+
+        Returns:
+            True.
+        """
+        return True
+
+    def get_default(self, key):
+        """Give a setting's default, which the card's editors ask for.
+
+        Args:
+            key: The config key.
+
+        Returns:
+            The default value, or None for another key.
+        """
+        return self.defaults.get(key)
+
+    def reset_to_default(self):
+        """Put this flow's settings back to their defaults, leaving the rest of Global Daily's alone."""
+        for key, value in self.defaults.items():
+            self[key] = value
 
 
 class _SingleFlow:
@@ -71,6 +163,13 @@ class _SingleFlow:
         # Global Daily's first-run checklist is about the whole run, not one flow.
         self.instructions = None
         self.support_schedule_task = False
+
+    def load_config(self):
+        """Show Global Daily's values for the flow's settings, or load an empty config for a flow without any."""
+        if not self.default_config:
+            super().load_config()
+            return
+        self.config = SharedSettings(lambda: self.get_task_by_class(GlobalDailyTask).config, self.default_config)
 
     def info_preview(self):
         """List the rows a run fills, all still empty.
