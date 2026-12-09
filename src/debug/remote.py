@@ -67,6 +67,8 @@ class Remote(http.server.BaseHTTPRequestHandler):
         _last_contact = time.monotonic()
         name = self.path.strip('/')
         try:
+            if not switched_on():
+                raise PermissionError('the Enable MCP Server switch is off')
             if name not in COMMANDS:
                 raise KeyError(f"unknown command {name!r}, expected one of {', '.join(COMMANDS)}")
             body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
@@ -313,6 +315,18 @@ def set_running(task, running):
     return status()
 
 
+def switched_on() -> bool:
+    """Whether the `Enable MCP Server` switch is on, which is to say ok-script's own server is running.
+
+    Returns:
+        True also when there is no app to ask, as in a test.
+    """
+    from ok import og
+
+    app = getattr(og, 'ok', None)
+    return app is None or getattr(app, '_mcp_server', None) is not None
+
+
 def show_connection():
     """Add "MCP connected" to the main window's title while the MCP bridge is pinging."""
     try:
@@ -327,7 +341,7 @@ def show_connection():
         title = self.windowTitle().rstrip()
 
         def update():
-            connected = _last_contact is not None and time.monotonic() - _last_contact < STALE
+            connected = switched_on() and _last_contact is not None and time.monotonic() - _last_contact < STALE
             self.setWindowTitle(f'{title}  MCP connected' if connected else title)
 
         # Parented to the window, so it stops when the window goes.

@@ -34,6 +34,8 @@ cryptography==50.0.1
     # via
     #   ok-gf2
     #   pyjwt
+dulwich==1.2.22
+    # via pyappify
 h11==0.16.0
     # via
     #   httpcore2
@@ -75,12 +77,10 @@ numpy==2.2.6
     #   shapely
 ok-pyside-minimal==6.12.0.post2
     # via ok-script
-ok-script==3.0.4
+ok-script==3.0.23
     # via ok-gf2
 onnxocr-ppocrv5==0.0.11
-    # via
-    #   ok-gf2
-    #   ok-script
+    # via ok-gf2
 opencv-python==4.12.0.88
     # via ok-gf2
 opentelemetry-api==1.45.2
@@ -98,7 +98,7 @@ psutil==7.2.2
     #   ok-gf2
     #   ok-script
     #   pycaw
-pyappify==1.0.13
+pyappify==1.0.27
     # via ok-script
 pyautogui==0.9.54
     # via ok-gf2
@@ -192,7 +192,9 @@ typing-inspection==0.4.5
     #   mcp
     #   pydantic
 urllib3==2.7.0
-    # via requests
+    # via
+    #   dulwich
+    #   requests
 uvicorn==0.54.0
     # via mcp
 websockets==17.1
