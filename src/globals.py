@@ -39,10 +39,10 @@ class Globals(QObject):
         from src.debug import frame_log, remote
         from src.patches import log_noise
 
+        log_noise.apply()
         # Neither does anything outside a debug run.
         frame_log.apply()
         remote.apply()
-        log_noise.apply()
         translate_notifications()
         # ok.og.executor.ocr_lib.add_text_fix({"a": "b"})
 
