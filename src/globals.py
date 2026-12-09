@@ -37,10 +37,12 @@ class Globals(QObject):
     def __init__(self, exit_event):
         super().__init__()
         from src.debug import frame_log, remote
+        from src.patches import log_noise
 
         # Neither does anything outside a debug run.
         frame_log.apply()
         remote.apply()
+        log_noise.apply()
         translate_notifications()
         # ok.og.executor.ocr_lib.add_text_fix({"a": "b"})
 
