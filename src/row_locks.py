@@ -15,8 +15,6 @@ logger = Logger.get_logger(__name__)
 
 # How faded a locked row is.
 LOCKED_OPACITY = 0.4
-# The mixin's private re-layout, name-mangled. Reset Config runs it, which changes values without any row saying so.
-APPLY_VISIBILITY = '_ConfigContentMixin__apply_sub_config_visibility'
 # Set on the form class once it has been wrapped, so a second `apply` cannot nest wrappers.
 MARKER = '_ok_gf2_row_locks'
 
@@ -58,9 +56,9 @@ def refresh(card, *_):
 def apply():
     """Patch the framework's settings form. Logs and leaves it as it is if the framework moved it."""
     try:
-        from ok.ui.qt.tasks.config_form import ConfigContentMixin, ConfigForm
+        from ok.ui.qt.tasks.config_form import ConfigForm
         original_add_buttons = ConfigForm.add_buttons
-        original_apply_visibility = getattr(ConfigContentMixin, APPLY_VISIBILITY)
+        original_update_config = ConfigForm.update_config
     except (ImportError, AttributeError) as error:
         logger.warning(f'could not lock dependent settings, the settings form changed: {error}')
         return
@@ -76,11 +74,11 @@ def apply():
         refresh(self)
         original_add_buttons(self)
 
-    def apply_visibility(self, *args):
-        original_apply_visibility(self, *args)
-        if hasattr(self, 'config_widget_by_key'):
-            refresh(self)
+    def update_config(self):
+        # Reset Config goes through here, which changes values without any row saying so.
+        original_update_config(self)
+        refresh(self)
 
     ConfigForm.add_buttons = add_buttons
-    setattr(ConfigContentMixin, APPLY_VISIBILITY, apply_visibility)
+    ConfigForm.update_config = update_config
     setattr(ConfigForm, MARKER, True)
