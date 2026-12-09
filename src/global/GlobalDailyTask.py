@@ -8,7 +8,7 @@ from src.core.BaseGfTask import map_re, parse_time_option
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, SHOP, SKIP, BaseGlobalTask
+from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
 
 # Event. Banners stack down the top-left of the home screen, up to three at a time, and the event worth
 # running is not always the top one. Only the first banner has a measured position - every event draws its
@@ -79,8 +79,9 @@ EVENT_BATTLE_TIME_OUT = 900
 BANNER_SLOTS = 'Event Banner Slots'
 BANNER_SLOTS_DEFAULT = '1'
 BANNER_SLOTS_TEXT = (
-    'Which of the home screen banners hold the events to run, counting from the top. "1" for the top banner, "2" when the event sits below another one, '
-    f'"1,2" or "2,3" when two events are running at once. Up to {EVENT_SLOTS}, opened in the order given.'
+    'Which of the home screen banners hold the events to run, counting from the top.\n'
+    '"1" for the top banner, "2" when the event sits below another one, "1,2" or "2,3" when two events are running at once.\n'
+    f'Up to {EVENT_SLOTS}, opened in the order given.'
 )
 
 # Named once because Claim Free Packs checks it to decide whether to leave the shop open for the Wishlist.
@@ -94,14 +95,14 @@ FLOWS = (
     # every flow that fights comes later - Start Loop waits out the whole in-game Loop, and Run Event
     # Supply auto-battles as well. Running this last spent the day's buffs on nothing.
     ('Crew Deck', 'crew_deck',
-     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen. Walks there on a timer, so the walk settings below may need adjusting.'),
+     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen.\nWalks there on a timer, so the walk settings below may need adjusting.'),
     ('Claim Free Packs', 'shopping',
      'Claims the shop supply boxes that are currently free.'),
     # Straight after the free packs, which leave the shop open for it rather than going home in between.
     (WISHLIST_FLOW, 'buy_wishlist',
-     'Buys everything waiting in the shop Wishlist, one in-game shop at a time. Spends in-game currency, never real money, and only on what is already on the Wishlist.'),
+     'Buys everything waiting in the shop Wishlist, one in-game shop at a time.\nSpends in-game currency, never real money, and only on what is already on the Wishlist.'),
     ('Run Event Supply', 'run_event_supply',
-     'Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can. Which home screen banners to open is set below.'),
+     'Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can.\nWhich home screen banners to open is set below.'),
     ('Claim Boundary Push Rewards', 'claim_boundary_push',
      'Collects the Breakthrough rewards under Commissions.'),
     # Last, because it is the only flow that parks the run - up to `LOOP_TIME_OUT` seconds watching a static
@@ -110,6 +111,12 @@ FLOWS = (
     ('Start Loop', 'start_loop',
      'Opens the Dispatch Room and starts the in-game Loop automation, then waits for it to finish.'),
 )
+
+# The counts these flows show as rows on their single-flow tasks.
+BOXES_CLAIMED = 'Boxes claimed'
+SHOPS_BOUGHT = 'Shops bought from'
+EVENTS_RUN = 'Events run'
+STATIONS_VISITED = 'Stations visited'
 
 # Flows that stay switched off until they are asked for. Buy Wishlist Items because it is the only flow
 # that spends anything, and spending on the first run after an update is not something to decide on
@@ -366,7 +373,7 @@ WALK_OPTIONS = (
     ('Tea Time Walk', '0.636-1.25-0.495',
      'How long to hold each movement key walking from the Crew Deck entrance to the coffee machine, as left-forward-right in seconds.'),
     ('Delicious Cuisine Walk', '0.747',
-     'How long to hold the back key walking from the Crew Deck entrance to the kitchen, in seconds. A tap right follows it.'),
+     'How long to hold the back key walking from the Crew Deck entrance to the kitchen, in seconds.\nA tap right follows it.'),
     ('Water Flower Walk', '0.95-1.03-3.08',
      'How long to hold each movement key walking from the Crew Deck entrance to the flower pot, as right-back-right in seconds.'),
 )
@@ -376,8 +383,8 @@ WALK_OPTIONS = (
 # until someone has actually moved it. The other two stations are always worth visiting and take no toggle.
 STATION_TOGGLES = (
     ('Water Flower', False,
-     'Waters the flower pot for its daily growth. Move the pot to the Hangar Passage first - the walk is timed from there, and the bot will walk into '
-     'empty space if the pot is still in the Armory Passage.'),
+     'Waters the flower pot for its daily growth.\n'
+     'Move the pot to the Hangar Passage first - the walk is timed from there, and the bot will walk into empty space if the pot is still in the Armory Passage.'),
 )
 
 # How long to give a screen to appear after the click that opens it. These waits re-read flat out, so a
@@ -742,10 +749,14 @@ class GlobalDailyTask(BaseGlobalTask):
         # Group each setting under the flow that reads it. On the Global tasks that is what keeps a single-flow
         # task down to its own flow's settings. It does not hide anything on the daily itself - that would
         # need the framework's `config_type` sub-configs, which no Global task sets up.
-        self.default_config_group.update({
+        groups = {
             'Crew Deck': [key for key, _, _ in WALK_OPTIONS + STATION_TOGGLES],
             'Run Event Supply': [BANNER_SLOTS],
-        })
+        }
+        self.default_config_group.update(groups)
+        # Setting -> the switches it is locked without, for `src.row_locks`: its flow's, and its station's own when it has one.
+        toggles = {station.config_key: station.toggle for station in STATIONS if station.toggle}
+        self.config_needs = {key: (flow, toggles[key]) if key in toggles else (flow,) for flow, keys in groups.items() for key in keys}
         self.default_config.update({key: False for key in FLOWS_OFF_BY_DEFAULT})
 
     def run(self):
@@ -816,6 +827,7 @@ class GlobalDailyTask(BaseGlobalTask):
             # reading before giving up - it is where the daily box used to be claimed from.
             self.log_info('Could not open the Quality Selection category, claiming from the page the shop is on instead.')
             claimed += self.claim_free_boxes()
+        self.tally(BOXES_CLAIMED, claimed)
         self.log_info(f'claimed {claimed} free supply box(es)', notify=True)
         if self.config.get(WISHLIST_FLOW):
             # Parked rather than left as is, so a run that ends here still finishes at home.
@@ -939,6 +951,7 @@ class GlobalDailyTask(BaseGlobalTask):
                 continue
             if self.purchase_category(category.pattern):
                 bought += 1
+        self.tally(SHOPS_BOUGHT, f'{bought} of {len(flagged)}')
         self.log_info(f'bought from {bought} of {len(flagged)} Wishlist category(ies)', notify=True)
         self.go_home()
 
@@ -1029,9 +1042,12 @@ class GlobalDailyTask(BaseGlobalTask):
         except ValueError:
             self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping Event Supply.', notify=True)
             return
+        ran = 0
         for slot in slots:
             self.log_info(f'opening the event banner in slot {slot}')
-            self.event_supply_slot(slot)
+            # `stop_flow` returns False, and a slot that ran through returns nothing.
+            ran += self.event_supply_slot(slot) is not False
+            self.tally(EVENTS_RUN, f'{ran} of {len(slots)}')
 
     def event_supply_slot(self, slot):
         """Run one banner's event, from the home screen back to it.
@@ -1187,6 +1203,8 @@ class GlobalDailyTask(BaseGlobalTask):
         # same pixels either way.
         card = self.ocr(log=True)
         progress = self.read_counter_under(REWARD_PROGRESS, boxes=card)
+        if progress:
+            self.tally(REWARDS_AT_START, f'{progress[0]}/{progress[1]}')
         if progress is None:
             # Said out loud rather than passed over. Going on from here reaches a Crystal Collection that
             # is not there and reports nothing to collect, which reads as a game state rather than as the
@@ -1277,6 +1295,7 @@ class GlobalDailyTask(BaseGlobalTask):
                 self.log_info(f'{station.label}: its buff is already up, so not walking to it.', notify=True)
             else:
                 todo.append((station, times))
+        visited = 0
         for position, (station, times) in enumerate(todo):
             entry = self.walk_to_station(station, times)
             # One retry from a known spot. A second miss means the walk setting itself is off, which walking it again will not fix.
@@ -1287,6 +1306,8 @@ class GlobalDailyTask(BaseGlobalTask):
                 self.log_info(f'{station.label}: no prompt after walking, so the walk did not end within reach. Adjust the walk setting.', notify=True)
                 self.dump_screen(f'crew_deck_{station.label}_no_prompt')
             opened = bool(entry) and self.open_station(station, entry)
+            visited += bool(opened)
+            self.tally(STATIONS_VISITED, f'{visited} of {len(wanted)}')
             # Nothing follows the last one, so walking home would be held keys spent on nothing before
             # backing out anyway.
             if position == len(todo) - 1:

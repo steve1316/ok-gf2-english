@@ -1,14 +1,16 @@
 import os
 import re
 import time
+from collections import Counter
 
 import cv2
 import pywintypes
 import win32api
 
-from ok import CaptureException, FinishedException, TaskDisabledException
+from ok import Box, CaptureException, FinishedException, TaskDisabledException
 from src.data.FeatureList import FeatureList as fL
 from src.core.BaseGfTask import BaseGfTask
+from src.info_table import DISABLED, DONE, ENDED_EARLY, FAILED
 
 # What ends the whole run rather than the one flow that raised it: the task was stopped, the app is quitting,
 # and the game window is gone. `run_flows` steps over anything else, but for these there is no next flow to
@@ -172,6 +174,9 @@ POLL_MIN_INTERVAL = 1
 CURSOR_RESTORE_SECONDS = 15
 CURSOR_RESTORE_INTERVAL = 0.5
 
+# Seconds a key is held before the Log row says how long, since a walk holds its keys and a menu only taps them.
+HELD_KEY = 0.3
+
 # Where `dump_screen` keeps its frames. Deliberately not the screenshots folder, which the framework
 # empties on every start - a frame saved to diagnose a problem is worthless if the next run deletes it
 # before it can be looked at, which is exactly what happened to the first one saved here.
@@ -181,17 +186,19 @@ DUMP_FOLDER = 'debug_frames'
 # finished run still shows which flows never got a turn.
 WAITING = 'Waiting'
 RUNNING = 'Running'
-OFF = 'Off'
-# How a flow ended, first word of its row. Ended early is `stop_flow` - a reason was given, which may be nothing to do rather than a problem.
-DONE = 'Done'
-ENDED_EARLY = 'Ended early'
-FAILED = 'Failed'
+# The one ending without a color of its own. The others are `src.info_table`'s.
 STOPPED = 'Stopped'
 # The framework's own rows: the last logged line, and the method name upstream's tasks write. The flow rows say the latter in English already.
 LOG = 'Log'
 CURRENT_TASK = 'current_task'
 # What the Log row holds until the first line is logged, so it is seeded above the flow rows rather than appended below them.
 UNREAD = '-'
+# How a composed run's flows have ended so far, counted by the words above, such as "3 done, 1 failed".
+SUMMARY = 'Summary'
+# A single-flow task's row for how its flow ended, in place of a row named after the flow.
+RESULT = 'Result'
+# A count two single-flow tasks show, one daily and one weekly.
+REWARDS_AT_START = 'Rewards at start'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
 
@@ -274,6 +281,15 @@ class BaseGlobalTask(BaseGfTask):
 
     # Whether the running flow gave up through `stop_flow`, which makes its row read Ended early rather than Done.
     flow_ended_early = False
+
+    # The `FLOWS` table given to `register_flows`, for the rows shown before a run.
+    flows = ()
+
+    # True on a task that runs one flow, which shows that flow's counts as rows of their own.
+    tally_rows = False
+
+    # How the last flow ended, for the Summary row.
+    flow_status = DONE
 
     # //////////////////////////////////////////////////////////////////////////////////////////////////
     # //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -367,20 +383,23 @@ class BaseGlobalTask(BaseGfTask):
                 self.sleep(CURSOR_RESTORE_INTERVAL)
         self.log_info(f'{label}: the cursor could not be put back within {CURSOR_RESTORE_SECONDS}s, leaving it where it is')
 
-    def send_key(self, *args, **kwargs):
-        """Send a key, surviving the cursor being fought over.
+    def send_key(self, key, *args, **kwargs):
+        """Send a key, naming it on the Log row and surviving the cursor being fought over.
 
         Args:
-            *args: Passed through.
+            key: The key.
+            *args: Passed through, the first being how long to hold the key.
             **kwargs: Passed through.
 
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
-        return self.despite_cursor_error(super().send_key, 'send_key', *args, **kwargs)
+        held = kwargs.get('down_time', args[0] if args else 0)
+        self.log_info(f'Holding {str(key).upper()} for {held}s' if held >= HELD_KEY else f'Pressing {str(key).title()}')
+        return self.despite_cursor_error(super().send_key, 'send_key', key, *args, **kwargs)
 
     def click(self, *args, **kwargs):
-        """Click, surviving the cursor being fought over.
+        """Click, saying where on the Log row and surviving the cursor being fought over.
 
         Args:
             *args: Passed through.
@@ -389,6 +408,11 @@ class BaseGlobalTask(BaseGfTask):
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
+        x, y = (*args, 0, 0)[:2] if args else (kwargs.get('x', 0), kwargs.get('y', 0))
+        # A `Box` or a fraction of the screen comes back through here as pixels, so only that pass is logged.
+        if not isinstance(x, (Box, list)) and (x >= 1 or y >= 1):
+            name = kwargs.get('name')
+            self.log_info(f'Clicking "{name}"' if name else f'Clicking at ({x / self.width:.3f}, {y / self.height:.3f})')
         return self.despite_cursor_error(super().click, 'click', *args, **kwargs)
 
     def wait_click_ocr(self, *args, after_sleep=0, pause=BUTTON_PAUSE, **kwargs):
@@ -430,6 +454,7 @@ class BaseGlobalTask(BaseGfTask):
         Returns:
             Whatever the base implementation returned, or None when the cursor move was refused.
         """
+        self.log_info('Swiping')
         try:
             return super().swipe(*args, **kwargs)
         except pywintypes.error as error:
@@ -857,8 +882,20 @@ class BaseGlobalTask(BaseGfTask):
         Args:
             flows: The module's `FLOWS` table of (config key, method name, settings text).
         """
+        self.flows = flows
         self.default_config.update({key: True for key, _, _ in flows})
         self.config_description.update({key: description for key, _, description in flows})
+
+    def info_preview(self):
+        """Give the rows the Info tab shows before the task has any of its own, for `src.info_table`.
+
+        Returns:
+            The elapsed, Log and Summary rows, then a row per flow, empty or marked disabled. Empty for a task without flows.
+        """
+        if not self.flows:
+            return {}
+        rows = {key: UNREAD if self.config.get(key) else DISABLED for key, _, _ in self.flows}
+        return {**dict.fromkeys((ELAPSED, LOG, SUMMARY), UNREAD), **rows}
 
     def run_flows(self, flows, label):
         """Run each flow whose toggle is on, in table order, starting from the home screen.
@@ -873,10 +910,12 @@ class BaseGlobalTask(BaseGfTask):
         """
         if LOG not in self.info:
             self.info_set(LOG, UNREAD)
+        self.info_set(SUMMARY, UNREAD)
         for key, _, _ in flows:
-            self.info_set(key, WAITING if self.config.get(key) else OFF)
+            self.info_set(key, WAITING if self.config.get(key) else DISABLED)
         self.ensure_main(recheck_time=START_RECHECK, time_out=START_TIME_OUT)
         failed = []
+        ended = Counter()
         for key, method, _ in flows:
             if not self.config.get(key):
                 continue
@@ -891,25 +930,31 @@ class BaseGlobalTask(BaseGfTask):
                 # one dropped OCR word is enough - and `go_home` opens with two clicks and their sleeps.
                 if not self.is_main(esc=False):
                     self.go_home()
+            ended[self.flow_status] += 1
+            self.info_set(SUMMARY, ', '.join(f'{ended[status]} {status.lower()}' for status in (DONE, ENDED_EARLY, FAILED) if ended[status]))
         self.leave_parked_screen()
         ending = f'finished, but these stopped early: {", ".join(failed)}.' if failed else 'complete.'
         self.log_info(f'{label} {ending}', notify=True)
 
-    def run_flow(self, key, method):
+    def run_flow(self, key, method, row=None):
         """Run one flow and keep its Info row up to date: Running while it goes, then how it ended, how long it took, and what it reported.
+
+        A flow that raised has the reason on a line of its own. How it ended is left in `flow_status`.
 
         Args:
             key: The flow's toggle name, which is also its row's name.
             method: The name of the method that performs it.
+            row: The Info row to keep, or None for the one named after the flow.
 
         Raises:
             Exception: Whatever the flow raised, once its row says so. `run_flows` steps over it, a single-flow task lets it reach the executor.
         """
-        self.info_set(key, RUNNING)
+        row = row or key
+        self.info_set(row, RUNNING)
         self.flow_lines = []
         self.flow_ended_early = False
         started = time.monotonic()
-        status = DONE
+        status, reason = DONE, ''
         try:
             getattr(self, method)()
             if self.flow_ended_early:
@@ -919,12 +964,23 @@ class BaseGlobalTask(BaseGfTask):
             raise
         except Exception as error:
             status = FAILED
-            self.flow_lines.append((str(error.args[0]) if error.args else '') or type(error).__name__)
+            reason = sentence((str(error.args[0]) if error.args else '') or type(error).__name__)
             raise
         finally:
             lines = ' '.join(dict.fromkeys(filter(None, map(sentence, self.flow_lines))))
             self.flow_lines = None
-            self.info_set(key, f'{status} in {clock(time.monotonic() - started)}.' + (f' {lines}' if lines else ''))
+            self.flow_status = status
+            self.info_set(row, f'{status} in {clock(time.monotonic() - started)}' + (f': {lines}' if lines else '') + (f'\n{reason}' if reason else ''))
+
+    def tally(self, label, value):
+        """Show one of the running flow's counts as a row of its own. Does nothing on a composed run, whose flow rows say it in words.
+
+        Args:
+            label: The count's row, such as "Boxes claimed".
+            value: The count as that row shows it.
+        """
+        if self.tally_rows:
+            self.info_set(label, str(value))
 
     def keep_flow_line(self, message):
         """Keep a desktop-notification line for the running flow's Info row. Does nothing between flows.

@@ -3,7 +3,7 @@ import re
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import CLAIM_ALL, PROCEED, BaseGlobalTask
+from .BaseGlobalTask import CLAIM_ALL, PROCEED, REWARDS_AT_START, BaseGlobalTask
 
 # Left rail of Regular Commissions. The card this opens is headed "Standard Battle", so the rail entry is
 # the only text on that screen naming the mode, and it carries the "Attempts: n/3" tally as well.
@@ -32,6 +32,9 @@ PERIODIC_RETURNS = re.compile(r'Periodic', re.I)
 # loading too, since the press that gets here does not sleep afterwards - the seconds it used to spend blind
 # are spent watching for the popup instead, which ends as soon as the popup is up rather than always.
 PERIODIC_POPUP_TIME_OUT = 8
+
+# The counts these flows show as rows on their single-flow tasks.
+ATTEMPTS_AT_START = 'Attempts used at start'
 
 # The flows this task performs: (config key, method, settings text). See `GlobalDailyTask.FLOWS`.
 FLOWS = (
@@ -81,6 +84,8 @@ class GlobalWeeklyTask(BaseGlobalTask):
         # clicked between them, so it is the same pixels either way.
         card = self.ocr(log=True)
         attempts = self.read_counter_under(BOSS_FIGHT, boxes=card)
+        if attempts:
+            self.tally(ATTEMPTS_AT_START, f'{attempts[0]}/{attempts[1]}')
         if attempts is None:
             # Said out loud rather than passed over, so a failed read does not get reported as a game state.
             self.log_info('Could not read the Boss Fight attempts, so going on to look.')
@@ -111,6 +116,8 @@ class GlobalWeeklyTask(BaseGlobalTask):
         # between them, so it is the same pixels either way.
         card = self.ocr(log=True)
         rewards = self.read_counter_under(REWARDS, boxes=card)
+        if rewards:
+            self.tally(REWARDS_AT_START, f'{rewards[0]}/{rewards[1]}')
         if rewards is None:
             # Said out loud rather than passed over, so a failed read does not get reported as a game state.
             self.log_info('Could not read the Peak Value reward tally, so going on to look.')

@@ -2151,6 +2151,7 @@ class _Trips:
 
     crew_deck = GlobalDailyTask.crew_deck
     walk_to_station = GlobalDailyTask.walk_to_station
+    tally = lambda self, *args: None
 
     def __init__(self, lit=None, config=None, can_enter=True, opens=True, walkable=True, prompts=(), can_travel=True):
         self.lit = lit or {}
@@ -2481,6 +2482,7 @@ class _Shop:
     tab_has_badge = GlobalDailyTask.tab_has_badge
     claim_free_boxes = GlobalDailyTask.claim_free_boxes
     info_set = lambda self, *args: None
+    tally = lambda self, *args: None
     width = 1920
     height = 1080
 
@@ -3504,6 +3506,32 @@ class _Flows:
         self.errors.append(message)
 
 
+class TestSharedSettings(unittest.TestCase):
+    """A single-flow task's settings are Global Daily's own, so changing one in either place changes both."""
+
+    def shared(self):
+        """Build the window a single-flow task gets onto a stand-in for Global Daily's config.
+
+        Returns:
+            The stand-in config and the window onto it.
+        """
+        verify = importlib.import_module('src.global.VerifyTasks')
+        daily = {'Event Banner Slots': '4', 'Buy Wishlist Items': True}
+        return daily, verify.SharedSettings(lambda: daily, {'Event Banner Slots': '1'})
+
+    def test_one_value_is_saved_for_both(self):
+        daily, settings = self.shared()
+        self.assertEqual('4', settings['Event Banner Slots'])
+        settings['Event Banner Slots'] = '1,2'
+        self.assertEqual('1,2', daily['Event Banner Slots'])
+        settings.reset_to_default()
+        self.assertEqual({'Event Banner Slots': '1', 'Buy Wishlist Items': True}, daily)
+
+    def test_a_daily_toggle_does_not_show_through(self):
+        """Claim Free Packs stays in the shop when Buy Wishlist Items is on, which a flow run on its own must not do."""
+        self.assertIsNone(self.shared()[1].get('Buy Wishlist Items'))
+
+
 class TestFlowRows(unittest.TestCase):
     """The Info tab gets one row per flow, so a finished run says which flows did what without reading the log."""
 
@@ -3518,17 +3546,22 @@ class TestFlowRows(unittest.TestCase):
     def test_every_flow_gets_a_row_in_table_order(self):
         task = _Flows()
         self.run_flows(task)
-        self.assertEqual(['Log', 'One', 'Two', 'Three'], list(task.info))
+        self.assertEqual(['Log', 'Summary', 'One', 'Two', 'Three'], list(task.info))
 
-    def test_a_switched_off_flow_reads_off(self):
+    def test_a_switched_off_flow_reads_disabled(self):
         task = _Flows(off=('Two',))
         self.run_flows(task)
-        self.assertEqual('Off', task.info['Two'])
+        self.assertEqual('Disabled', task.info['Two'])
+
+    def test_the_summary_counts_how_the_flows_ended(self):
+        task = _Flows(raises={'Two': Exception('boom')}, stops={'Three': ['nothing to run']})
+        self.run_flows(task)
+        self.assertEqual('1 done, 1 ended early, 1 failed', task.info['Summary'])
 
     def test_a_clean_flow_reads_done_with_its_time(self):
         task = _Flows()
         self.run_flows(task)
-        self.assertRegex(task.info['One'], r'^Done in \d\d:\d\d\.$')
+        self.assertRegex(task.info['One'], r'^Done in \d\d:\d\d$')
 
     def test_a_flow_that_raises_reads_failed_with_the_error(self):
         task = _Flows(raises={'Two': Exception('boom')})
@@ -3540,12 +3573,12 @@ class TestFlowRows(unittest.TestCase):
         """Event Supply stops once per banner slot, and the second slot's reason should not wipe out the first's."""
         task = _Flows(stops={'One': ['No event banner in slot 1, skipping.', 'no event tickets left']})
         self.run_flows(task)
-        self.assertRegex(task.info['One'], r'^Ended early in \d\d:\d\d\. No event banner in slot 1, skipping\. No event tickets left\.$')
+        self.assertRegex(task.info['One'], r'^Ended early in \d\d:\d\d: No event banner in slot 1, skipping\. No event tickets left\.$')
 
     def test_notify_lines_ride_along_with_done(self):
         task = _Flows(notes={'One': ['Water Flower: watered.']})
         self.run_flows(task)
-        self.assertRegex(task.info['One'], r'^Done in \d\d:\d\d\. Water Flower: watered\.$')
+        self.assertRegex(task.info['One'], r'^Done in \d\d:\d\d: Water Flower: watered\.$')
 
     def test_a_repeated_line_shows_once(self):
         task = _Flows(notes={'One': ['Tea Time: done.', 'Tea Time: done.']})
@@ -3573,12 +3606,12 @@ class TestFlowRows(unittest.TestCase):
         task = _Flows(raises={'One': base.CaptureException('the game window is gone')})
         with self.assertRaises(base.CaptureException):
             self.run_flows(task)
-        self.assertRegex(task.info['One'], r'^Failed in \d\d:\d\d\. The game window is gone\.$')
+        self.assertRegex(task.info['One'], r'^Failed in \d\d:\d\d\nThe game window is gone\.$')
 
     def test_an_error_with_no_message_still_says_what_it_was(self):
         task = _Flows(raises={'Two': KeyError()})
         self.run_flows(task)
-        self.assertRegex(task.info['Two'], r'^Failed in \d\d:\d\d\. KeyError\.$')
+        self.assertRegex(task.info['Two'], r'^Failed in \d\d:\d\d\nKeyError\.$')
 
 
 class TestClock(unittest.TestCase):
@@ -3681,6 +3714,9 @@ class _Detail:
         for row, (key, value) in enumerate(self.rows):
             self.info_table.setItem(row, 0, QTableWidgetItem(key))
             self.info_table.setItem(row, 1, QTableWidgetItem(value))
+
+    def _has_info(self):
+        return bool(self.rows)
 
 
 class TestInfoTable(unittest.TestCase):
@@ -3956,6 +3992,9 @@ class _WeeklyFlow:
         self.box = types.SimpleNamespace(left=None, bottom_right=None)
 
     def info_set(self, key, value):
+        pass
+
+    def tally(self, label, value):
         pass
 
     def open_commission_mode(self, match):
