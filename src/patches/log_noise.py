@@ -1,7 +1,7 @@
-"""Keep window moves from flooding the log.
+"""Keep ok-script's console log readable.
 
 Dragging the app window posts a config save per step, and ok-script logs every older save it folds away.
-This drops those lines before any handler sees them.
+This drops those lines, and keeps the MCP server's printer from repeating every other line.
 """
 
 import logging
@@ -23,5 +23,7 @@ def quiet(record: logging.LogRecord) -> bool:
 
 
 def apply() -> None:
-    """Filter ok-script's logger. Safe to call twice, since a filter is only added once."""
+    """Filter ok-script's logger and keep it to its own handlers. Safe to call twice."""
     logging.getLogger("ok").addFilter(quiet)
+    # The MCP server adds its own console printer to the root logger, which would print every ok-script line a second time.
+    logging.getLogger("ok").propagate = False
