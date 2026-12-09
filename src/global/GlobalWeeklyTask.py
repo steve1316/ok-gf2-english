@@ -3,7 +3,7 @@ import re
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import CLAIM_ALL, PROCEED, BaseGlobalTask
+from .BaseGlobalTask import CLAIM_ALL, PROCEED, REWARDS_AT_START, BaseGlobalTask
 
 # Left rail of Regular Commissions. The card this opens is headed "Standard Battle", so the rail entry is
 # the only text on that screen naming the mode, and it carries the "Attempts: n/3" tally as well.
@@ -35,7 +35,6 @@ PERIODIC_POPUP_TIME_OUT = 8
 
 # The counts these flows show as rows on their single-flow tasks.
 ATTEMPTS_AT_START = 'Attempts used at start'
-REWARDS_AT_START = 'Rewards at start'
 
 # The flows this task performs: (config key, method, settings text). See `GlobalDailyTask.FLOWS`.
 FLOWS = (

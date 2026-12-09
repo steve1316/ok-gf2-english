@@ -17,8 +17,14 @@ logger = Logger.get_logger(__name__)
 # Set on the detail class once it has been wrapped, so a second `apply` cannot nest wrappers.
 MARKER = '_ok_gf2_info_table'
 
+# A switched off flow's row, and how a flow ended, the first words of its row. Ended early is `stop_flow` - a reason was given, which may be
+# nothing to do rather than a problem. They live here, beside their colors, for `BaseGlobalTask` to write.
+DISABLED = 'Disabled'
+DONE = 'Done'
+ENDED_EARLY = 'Ended early'
+FAILED = 'Failed'
 # What a value starts with once a flow has ended or is disabled, and the color its row's name then takes: green, grey, red and red.
-ENDED_COLORS = {'Done in ': '#3ddc84', 'Ended early in ': '#8f9199', 'Failed in ': '#ff6b6b', 'Disabled': '#ff6b6b'}
+ENDED_COLORS = {f'{DONE} in ': '#3ddc84', f'{ENDED_EARLY} in ': '#8f9199', f'{FAILED} in ': '#ff6b6b', DISABLED: '#ff6b6b'}
 
 
 def preview_of(task):
@@ -117,9 +123,9 @@ def patch(task_detail):
     """
     if MARKER in task_detail.__dict__:
         return
-    task_detail._fill_info = _fitting(_previewing(task_detail._fill_info))
-    if hasattr(task_detail, '_has_info'):
-        task_detail._has_info = _always_there(task_detail._has_info)
+    fill_info, has_info = task_detail._fill_info, task_detail._has_info
+    task_detail._fill_info = _fitting(_previewing(fill_info))
+    task_detail._has_info = _always_there(has_info)
     setattr(task_detail, MARKER, True)
 
 

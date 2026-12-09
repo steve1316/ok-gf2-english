@@ -8,7 +8,7 @@ from src.core.BaseGfTask import map_re, parse_time_option
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, SHOP, SKIP, BaseGlobalTask
+from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
 
 # Event. Banners stack down the top-left of the home screen, up to three at a time, and the event worth
 # running is not always the top one. Only the first banner has a measured position - every event draws its
@@ -116,7 +116,6 @@ FLOWS = (
 BOXES_CLAIMED = 'Boxes claimed'
 SHOPS_BOUGHT = 'Shops bought from'
 EVENTS_RUN = 'Events run'
-REWARDS_AT_START = 'Rewards at start'
 STATIONS_VISITED = 'Stations visited'
 
 # Flows that stay switched off until they are asked for. Buy Wishlist Items because it is the only flow
@@ -747,17 +746,17 @@ class GlobalDailyTask(BaseGlobalTask):
         self.config_description.update({key: description for key, _, description in WALK_OPTIONS + STATION_TOGGLES})
         self.default_config[BANNER_SLOTS] = BANNER_SLOTS_DEFAULT
         self.config_description[BANNER_SLOTS] = BANNER_SLOTS_TEXT
-        # Setting -> the switches it is locked without, for `src.row_locks`.
-        toggles = {station.config_key: station.toggle for station in STATIONS if station.toggle}
-        self.config_needs = {key: ('Crew Deck', *filter(None, [toggles.get(key)])) for key, _, _ in WALK_OPTIONS + STATION_TOGGLES}
-        self.config_needs[BANNER_SLOTS] = ('Run Event Supply',)
         # Group each setting under the flow that reads it. On the Global tasks that is what keeps a single-flow
         # task down to its own flow's settings. It does not hide anything on the daily itself - that would
         # need the framework's `config_type` sub-configs, which no Global task sets up.
-        self.default_config_group.update({
+        groups = {
             'Crew Deck': [key for key, _, _ in WALK_OPTIONS + STATION_TOGGLES],
             'Run Event Supply': [BANNER_SLOTS],
-        })
+        }
+        self.default_config_group.update(groups)
+        # Setting -> the switches it is locked without, for `src.row_locks`: its flow's, and its station's own when it has one.
+        toggles = {station.config_key: station.toggle for station in STATIONS if station.toggle}
+        self.config_needs = {key: (flow, toggles[key]) if key in toggles else (flow,) for flow, keys in groups.items() for key in keys}
         self.default_config.update({key: False for key in FLOWS_OFF_BY_DEFAULT})
 
     def run(self):

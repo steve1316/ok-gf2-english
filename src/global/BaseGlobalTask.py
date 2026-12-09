@@ -10,6 +10,7 @@ import win32api
 from ok import Box, CaptureException, FinishedException, TaskDisabledException
 from src.data.FeatureList import FeatureList as fL
 from src.core.BaseGfTask import BaseGfTask
+from src.info_table import DISABLED, DONE, ENDED_EARLY, FAILED
 
 # What ends the whole run rather than the one flow that raised it: the task was stopped, the app is quitting,
 # and the game window is gone. `run_flows` steps over anything else, but for these there is no next flow to
@@ -185,11 +186,7 @@ DUMP_FOLDER = 'debug_frames'
 # finished run still shows which flows never got a turn.
 WAITING = 'Waiting'
 RUNNING = 'Running'
-DISABLED = 'Disabled'
-# How a flow ended, first word of its row. Ended early is `stop_flow` - a reason was given, which may be nothing to do rather than a problem.
-DONE = 'Done'
-ENDED_EARLY = 'Ended early'
-FAILED = 'Failed'
+# The one ending without a color of its own. The others are `src.info_table`'s.
 STOPPED = 'Stopped'
 # The framework's own rows: the last logged line, and the method name upstream's tasks write. The flow rows say the latter in English already.
 LOG = 'Log'
@@ -200,6 +197,8 @@ UNREAD = '-'
 SUMMARY = 'Summary'
 # A single-flow task's row for how its flow ended, in place of a row named after the flow.
 RESULT = 'Result'
+# A count two single-flow tasks show, one daily and one weekly.
+REWARDS_AT_START = 'Rewards at start'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
 

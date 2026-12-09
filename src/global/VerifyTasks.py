@@ -10,8 +10,8 @@ from collections.abc import MutableMapping
 from src.region import CHECKS_GROUP, CHECKS_ICON
 from src.task_icons import TEAL, two_tone
 
-from .BaseGlobalTask import COMMISSIONS, ELAPSED, LOG, RESULT, START_RECHECK, START_TIME_OUT, UNREAD, WAITING
-from .GlobalDailyTask import BOXES_CLAIMED, EVENTS_RUN, REWARDS_AT_START, SHOPS_BOUGHT, STATIONS_VISITED, GlobalDailyTask
+from .BaseGlobalTask import COMMISSIONS, ELAPSED, LOG, RESULT, REWARDS_AT_START, START_RECHECK, START_TIME_OUT, UNREAD, WAITING
+from .GlobalDailyTask import BOXES_CLAIMED, EVENTS_RUN, SHOPS_BOUGHT, STATIONS_VISITED, GlobalDailyTask
 from .GlobalDailyTask import FLOWS as DAILY_FLOWS
 from .GlobalWeeklyTask import ATTEMPTS_AT_START, GlobalWeeklyTask
 from .GlobalWeeklyTask import FLOWS as WEEKLY_FLOWS
