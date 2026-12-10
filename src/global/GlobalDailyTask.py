@@ -10,14 +10,14 @@ from src.task_icons import ORANGE, two_tone
 
 from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
 
-# Event. Banners stack down the top-left of the home screen, up to three at a time, and the event worth
+# Event. Banners stack down the top-left of the home screen, up to four at a time, and the event worth
 # running is not always the top one. Only the first banner has a measured position - every event draws its
 # own art, so there is nothing to match on, and the rest are stepped down from it by the pitch the list is
 # drawn with. A pitch that is wrong lands the click in the gap between two banners, which opens nothing
 # and is reported as there being no event there.
 EVENT_BANNER = (0.104, 0.157)
 BANNER_PITCH = 0.079
-EVENT_SLOTS = 3
+EVENT_SLOTS = 4
 EVENT_PAGE = re.compile(r'Challenge|Supply|Story', re.I)
 # The older layout's button, the map's tab and the map's own title all read the bare word, in every click
 # on record. Anchored because some events' part cards read "Story 0% Supply 0%".

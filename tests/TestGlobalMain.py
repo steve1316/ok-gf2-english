@@ -1110,7 +1110,7 @@ class TestBannerSlots(unittest.TestCase):
 
     def test_settings_that_name_no_usable_slot_are_rejected(self):
         """The flow catches this and says so. Falling back on slot 1 would quietly spend another event's Expenditure."""
-        for option in ('', '   ', 'a', '0', '4', '1,', '1;2', '1.5'):
+        for option in ('', '   ', 'a', '0', '5', '1,', '1;2', '1.5'):
             with self.subTest(option=option):
                 with self.assertRaises(ValueError):
                     self.slots(option)
