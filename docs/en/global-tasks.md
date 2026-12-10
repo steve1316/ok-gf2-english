@@ -84,7 +84,7 @@ that step is switched off:
 | `Event Banner Slots` | Banner positions, counting from the top | `1` |
 
 Count from the top banner, which is slot `1`. Write a single number for one event, or a comma-separated
-list for two, up to slot `3`:
+list for two, up to slot `4`:
 
 | Setting | What runs |
 |---|---|
