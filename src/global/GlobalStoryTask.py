@@ -55,6 +55,9 @@ EDGE_MARGIN = 0.03
 STAGE_ROW = 0.05
 # The check mark of a cleared stage, from the label's left edge and vertical centre.
 CHECK_REGION = (0.047, -0.043, 0.063, -0.013)
+# The same mark from the label's right edge, which holds for a longer code such as `KA-1-10`. It sat 4 to 7 pixels right of every whole label,
+# while the region above still serves a label that OCR cut short.
+CHECK_AFTER = (-0.005, 0.011)
 # The check is the game's orange. It covered 0.23 of the region on every cleared stage and 0.000 on every uncleared or locked one.
 CHECK_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 CHECK_MIN = 0.1
@@ -286,10 +289,10 @@ class GlobalStoryTask(_SingleDailyFlow):
             True when the orange check is beside it.
         """
         left, top, right, bottom = CHECK_REGION
-        middle = label.y + label.height / 2
-        x, y = int(label.x + self.width * left), int(middle + self.height * top)
-        check = Box(x, y, int(self.width * (right - left)), int(self.height * (bottom - top)))
-        return self.calculate_color_percentage(CHECK_COLOUR, check) >= CHECK_MIN
+        y = int(label.y + label.height / 2 + self.height * top)
+        spots = [(label.x + self.width * left, right - left), (label.x + label.width + self.width * CHECK_AFTER[0], CHECK_AFTER[1] - CHECK_AFTER[0])]
+        return any(self.calculate_color_percentage(CHECK_COLOUR, Box(int(x), y, int(self.width * wide), int(self.height * (bottom - top)))) >= CHECK_MIN
+                   for x, wide in spots)
 
     def is_locked(self, label):
         """Whether a stage cannot be opened yet.
