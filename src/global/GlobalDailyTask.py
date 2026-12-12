@@ -642,20 +642,19 @@ def banner_position(slot):
     return x, y + (slot - 1) * BANNER_PITCH
 
 
-def pick_supplies_link(boxes, width):
-    """Choose which part's Supply link to open, on an event page that splits its modes into parts.
+def open_part_links(boxes, width, pattern):
+    """Find the mode links on every open part card of an event page that splits its modes into parts.
 
-    The later part is the one worth running, so the pick is the highest numbered part that can be run. A part that has not opened yet says
-    "Not enabled" above its own title, and one with nothing cleared reads `Supply 0%`, so neither counts. Text belongs to the card whose title
-    sits nearest it in the same column, since some events stack two cards up one side of the page. A card whose number could not be read sorts
-    below every numbered one and falls back on its position, which leaves a single-part event working without a case of its own.
+    A part that has not opened yet says "Not enabled" above its own title. Text belongs to the card whose title sits nearest it in the same column,
+    since some events stack two cards up one side of the page.
 
     Args:
         boxes: What OCR read across the part cards.
         width: Frame width in pixels, for measuring how far apart two boxes are.
+        pattern: Which links to take, such as `SUPPLY_LINK`.
 
     Returns:
-        The link Box to click, or None when nothing there was an open part with a Supply stage cleared.
+        A list of `(part number, link Box)` pairs in the order read. The number is 0 when the card's title could not be read.
     """
     spread = width * CARD_SPREAD
     numbered = [(box, float(found.group(1))) for box in boxes if box.name and (found := PART_NUMBER.search(box.name))]
@@ -674,14 +673,31 @@ def pick_supplies_link(boxes, width):
         return next((number for box, number in numbered if box is title), 0)
 
     locked = find_boxes_by_name(boxes, NOT_ENABLED)
-    open_links = [
-        link
-        for link in find_boxes_by_name(boxes, SUPPLY_LINK)
-        if not SUPPLY_UNTOUCHED.search(link.name) and not any(near(lock, link) and title_of(lock) is title_of(link) for lock in locked)
+    return [
+        (part_of(link), link)
+        for link in find_boxes_by_name(boxes, pattern)
+        if not any(near(lock, link) and title_of(lock) is title_of(link) for lock in locked)
     ]
-    if not open_links:
+
+
+def pick_supplies_link(boxes, width):
+    """Choose which part's Supply link to open, on an event page that splits its modes into parts.
+
+    The later part is the one worth running, so the pick is the highest numbered part that can be run. A part that has not opened yet does not count,
+    and nor does one with nothing cleared, which reads `Supply 0%`. A card whose number could not be read sorts below every numbered one and falls
+    back on its position, which leaves a single-part event working without a case of its own.
+
+    Args:
+        boxes: What OCR read across the part cards.
+        width: Frame width in pixels, for measuring how far apart two boxes are.
+
+    Returns:
+        The link Box to click, or None when nothing there was an open part with a Supply stage cleared.
+    """
+    links = [(number, link) for number, link in open_part_links(boxes, width, SUPPLY_LINK) if not SUPPLY_UNTOUCHED.search(link.name)]
+    if not links:
         return None
-    return max(open_links, key=lambda link: (part_of(link), link.x))
+    return max(links, key=lambda pair: (pair[0], pair[1].x))[1]
 
 
 def rightmost_stage(boxes):
@@ -1082,8 +1098,7 @@ class GlobalDailyTask(BaseGlobalTask):
         # is time spent whether or not the game needed it. The two clicks that do still sleep are the ones
         # whose effect no wait covers: the stage list is read outright, and Max only changes a number on a
         # dialog that is already up.
-        self.click_relative(*banner_position(slot))
-        if not self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True):
+        if not self.open_event(slot):
             return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}')
         # Checked here, before anything is navigated to or spent. Without tickets the stage cannot be run
         # at all, so the whole trip through the map and the auto dialog would be for nothing.
@@ -1100,6 +1115,18 @@ class GlobalDailyTask(BaseGlobalTask):
         if not self.run_auto_battles(EVENT_BATTLE_TIME_OUT):
             return self.stop_flow('Could not run the Supply auto battles, skipping.', dump='event_supply_auto_battles')
         self.go_home()
+
+    def open_event(self, slot):
+        """Click a banner slot on the home screen and wait for its event page.
+
+        Args:
+            slot: Which banner to open, counting from 1 at the top.
+
+        Returns:
+            True once the event page is up, False when the slot opened nothing.
+        """
+        self.click_relative(*banner_position(slot))
+        return bool(self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True))
 
     def no_event_tickets(self):
         """Whether the event has no tickets left, confirmed rather than believed on one look.
@@ -1160,6 +1187,14 @@ class GlobalDailyTask(BaseGlobalTask):
             self.log_info(f'this event splits into parts, opening {entry.name!r}')
             # No sleep: the press below waits for the tab strip this brings up.
             self.click(entry)
+        return self.press_supply_tab()
+
+    def press_supply_tab(self):
+        """Switch an event's map to its Supply tab.
+
+        Returns:
+            True once the Supply map is up, False when the tab was not found or did not take.
+        """
         return self.press_until(
             lambda: self.wait_click_ocr(match=SUPPLY, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT),
             SUPPLY, box=self.box_of_screen(*MAP_TITLE_BAND), what='Supply')
