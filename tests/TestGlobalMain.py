@@ -3146,6 +3146,7 @@ class TestSingleFlowConfig(unittest.TestCase):
         daily = importlib.import_module('src.global.GlobalDailyTask')
         task = types.SimpleNamespace(
             flow=flow,
+            keeps=(),
             default_config=({key: True for key, _, _ in daily.FLOWS} | {key: default for key, default, _ in daily.WALK_OPTIONS}
                             | {key: default for key, default, _ in daily.STATION_TOGGLES}
                             | {daily.BANNER_SLOTS: daily.BANNER_SLOTS_DEFAULT}),
