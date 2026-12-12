@@ -16,8 +16,10 @@ from src.core.BaseGfTask import map_re
 
 from .BaseGlobalTask import CONFIRM
 from .BaseGlobalTask import DO_NOT_REMIND
+from .BaseGlobalTask import PAGE_DRAW_PAUSE
 from .BaseGlobalTask import POP_UPS
 from .BaseGlobalTask import PRESS_ATTEMPTS
+from .BaseGlobalTask import first_counter
 from .GlobalDailyTask import EVENT_BATTLE_TIME_OUT
 from .GlobalDailyTask import MAP_TITLE_BAND
 from .GlobalDailyTask import STAGE_PANEL
@@ -62,6 +64,14 @@ COMPLETED_CLICK = (0.5, 0.93)
 STAGE_TITLE_BAND = (0.74, 0.095, 1.0, 0.16)
 # How many looks in a row may show the bare map, with nothing played yet, before the panel is taken to have closed on a lost press.
 MAP_LOST_LOOKS = 10
+# How many stages a walk pulls across before giving up on finding the end, and how many stages one pass plays at most. A part has about 25.
+TREE_STEPS = 30
+STAGE_LIMIT = 60
+# The counter bottom left of a map: stars on the Story map, which is what says how a battle went.
+STAR_BAND = (0.05, 0.88, 0.2, 0.94)
+STARS_PER_STAGE = 3
+# The single-flow task's count rows.
+STAGES_PLAYED = 'Stages played'
 
 
 class Played(NamedTuple):
@@ -134,6 +144,20 @@ class GlobalStoryTask(_SingleDailyFlow):
     """Plays the uncleared Story and Supply stages of the running events."""
 
     flow = 'clear_event_story'
+
+    def __init__(self, *args, **kwargs):
+        """Build the task and the notes a run keeps.
+
+        Args:
+            *args: Passed to the framework task.
+            **kwargs: Passed to the framework task.
+        """
+        super().__init__(*args, **kwargs)
+        # The direction and stage title of the last walking step, so a map that no longer moves is told apart from one that does.
+        self.walked = None
+        # Stages played this run, and the battles that came away with fewer than `STARS_PER_STAGE`.
+        self.stages_played = 0
+        self.short_stages = []
 
     # //////////////////////////////////////////////////////////////////////////////////////////////////
     # //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -222,7 +246,7 @@ class GlobalStoryTask(_SingleDailyFlow):
                 self.back()
                 return Played(fought, title)
             if action == 'press' and presses < PRESS_ATTEMPTS:
-                title = title or ' '.join(found.name for found in self.find_boxes(boxes, boundary=self.box_of_screen(*STAGE_TITLE_BAND)))
+                title = title or self.read_title(boxes)
                 presses += 1
                 self.click(box, after_sleep=3)
             elif action in ('skip', 'combat', 'confirm', 'popup'):
@@ -244,3 +268,177 @@ class GlobalStoryTask(_SingleDailyFlow):
                 self.sleep(2)
         self.log_info(f'the stage did not get back to its map within {EVENT_BATTLE_TIME_OUT}s')
         return None
+
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # Finding the stages to play
+
+    def read_title(self, boxes):
+        """Read a stage's name off its open panel.
+
+        Args:
+            boxes: One OCR read of the whole frame.
+
+        Returns:
+            The name, or an empty string when none was read.
+        """
+        return ' '.join(box.name for box in self.find_boxes(boxes, boundary=self.box_of_screen(*STAGE_TITLE_BAND)))
+
+    def open_panel(self, label):
+        """Open a stage's panel, pressing again when a press does not take.
+
+        Args:
+            label: The stage's label Box.
+
+        Returns:
+            True once the panel is up.
+        """
+        return self.press_until(lambda: self.click(label) or True, STAGE_PANEL, box=self.box.right, what=label.name)
+
+    def walk_tree(self, direction, labels=None):
+        """Move the map along by opening the outermost stage that way and closing it again, since a swipe does nothing on it.
+
+        The end is reached when no stage lies past the spot, or when the stage pulled across is the one pulled across last time.
+
+        Args:
+            direction: -1 to walk left, 1 to walk right.
+            labels: The stage labels on screen when already read, from `stage_labels`. None reads them here.
+
+        Returns:
+            True when the map was moved along, False at that end, and None when the map could not be read or the stage did not open.
+        """
+        if labels is None:
+            labels = self.stage_labels()
+        if not labels:
+            self.log_info('read no stage labels on the map')
+            return None
+        spot = STAGE_SPOT[0] * self.width
+        beyond = [label for label in labels if (label.x + label.width / 2 - spot) * direction > self.width * STAGE_STEP]
+        if not beyond:
+            return False
+        if not self.open_panel(beyond[-1] if direction > 0 else beyond[0]):
+            return None
+        title = self.read_title(self.ocr())
+        self.back()
+        self.sleep(1)
+        if title and self.walked == (direction, title):
+            return False
+        self.walked = (direction, title)
+        return True
+
+    def walk_to_start(self):
+        """Walk the map to its left end.
+
+        Returns:
+            True once there, False when the walk got stuck.
+        """
+        self.walked = None
+        for _ in range(TREE_STEPS):
+            moved = self.walk_tree(-1)
+            if not moved:
+                return moved is False
+        return False
+
+    def open_stage_in_view(self, labels=None):
+        """Find a stage on screen that can be played and has not been.
+
+        A label whose check mark would fall off the right edge is left for the next step of the walk, where all of it shows.
+
+        Args:
+            labels: The stage labels on screen when already read, from `stage_labels`. None reads them here.
+
+        Returns:
+            The leftmost such label Box, or None.
+        """
+        limit = self.width * (1 - CHECK_REGION[2])
+        if labels is None:
+            labels = self.stage_labels()
+        return next((label for label in labels if label.x < limit and not self.is_cleared(label) and not self.is_locked(label)), None)
+
+    def play(self, stage, seen):
+        """Open one stage and play it, noting a battle that came away short of its stars.
+
+        Args:
+            stage: The stage's label Box.
+            seen: Titles of the stages already played on this pass, added to here.
+
+        Returns:
+            True once it has been played. False when it would not open, offers no way to play it, has come round again, or did not finish.
+        """
+        if not self.open_panel(stage):
+            return False
+        if not self.wait_ocr(match=STAGE_BUTTON, box=self.box.bottom_right, time_out=5):
+            self.log_info(f'{stage.name} offers neither View nor Challenge')
+            return False
+        title = self.read_title(self.ocr())
+        if title and title in seen:
+            # Refused before the press, which on a Supply stage would spend another ticket.
+            self.log_info(f'{title} was played and has no check mark, not playing it again')
+            return False
+        seen.add(title)
+        before = self.stars()
+        played = self.play_stage()
+        if not played:
+            return False
+        self.stages_played += 1
+        self.tally(STAGES_PLAYED, self.stages_played)
+        if played.fought and before is not None and (after := self.stars()) is not None and after - before < STARS_PER_STAGE:
+            self.log_info(f'{title or stage.name} finished with {after - before} of {STARS_PER_STAGE} stars')
+            self.short_stages.append(title or stage.name)
+        return True
+
+    def stars(self):
+        """Read the counter bottom left of the map.
+
+        Returns:
+            How many are collected, or None when it could not be read.
+        """
+        for box in self.ocr(box=self.box_of_screen(*STAR_BAND)):
+            if counter := first_counter(box.name):
+                return counter[0]
+        return None
+
+    def clear_from_spot(self, uses_tickets):
+        """Play the stage under the chevron for as long as a new one keeps landing there.
+
+        Args:
+            uses_tickets: True on the Supply map, where every first clear costs an event ticket.
+
+        Returns:
+            True when there is nothing left to play there, False when the part has to stop.
+        """
+        seen = set()
+        for _ in range(STAGE_LIMIT):
+            self.sleep(PAGE_DRAW_PAUSE)
+            stage = self.stage_on_spot()
+            if not stage or self.is_cleared(stage) or self.is_locked(stage):
+                return True
+            if uses_tickets and self.no_event_tickets():
+                self.log_info('No event tickets left for the rest of the Supply stages.', notify=True)
+                return True
+            if not self.play(stage, seen):
+                return False
+        return False
+
+    def clear_side_stages(self):
+        """Walk the whole map and play every open stage off the main line, until none is left.
+
+        Returns:
+            True when none is left, False when the part has to stop.
+        """
+        seen = set()
+        for _ in range(STAGE_LIMIT):
+            if not self.walk_to_start():
+                return False
+            self.walked = None
+            for _ in range(TREE_STEPS):
+                labels = self.stage_labels()
+                if stage := self.open_stage_in_view(labels):
+                    break
+                if not (moved := self.walk_tree(1, labels)):
+                    return moved is False
+            else:
+                return False
+            if not self.play(stage, seen):
+                return False
+        return False
