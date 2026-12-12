@@ -60,8 +60,9 @@ CHECK_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 CHECK_MIN = 0.1
 # A locked stage's label is dimmed. The 95th percentile of its brightness read 87 to 89, against 228 on an unlocked one.
 LOCKED_BELOW = 160
-# The skip button of a dialogue, top right. A story dialogue also has `Skip All`, which the end anchor keeps out. A battle writes it `SKIP>>`.
-SKIP_ONE = re.compile(r'Skip(?!\s*All)[\s>\u00bb]*$', re.I)
+# The skip button of a dialogue, top right. A story dialogue also has `Skip All`, which the lookahead keeps out, and OCR reads the whole bar as one
+# box, such as `CAutoI Skip Skip All` or `C Auto Skip`.
+SKIP_ONE = re.compile(r'Skip(?!\s*All)', re.I)
 SKIP_CORNER = (0.6, 0.0, 1.0, 0.08)
 # Deploy screen, then the two screens that close a battle.
 COMBAT_START = re.compile(r'Combat\s*Start', re.I)
@@ -75,6 +76,8 @@ BOTTOM_RIGHT = (0.75, 0.85, 1.0, 1.0)
 MAP_TITLE = re.compile(r'^(?:Story|Supply)$', re.I)
 # Where a click closes the first Mission Completed screen, clear of its squad list.
 COMPLETED_CLICK = (0.5, 0.93)
+# Where a tap moves on a line spoken mid-mission, which has no `Skip`. Sky on both maps, above the side stages and clear of the corner buttons.
+TAP_SPOT = (0.5, 0.2)
 # The stage's name in the panel header, under its recommended level. It tells stages apart where their map labels read alike.
 STAGE_TITLE_BAND = (0.74, 0.095, 1.0, 0.16)
 # How many looks in a row may show the bare map, with nothing played yet, before the panel is taken to have closed on a lost press.
@@ -139,6 +142,20 @@ def within(boxes, width, height, region, pattern):
     return None
 
 
+def skip_button(box):
+    """Narrow a read of the dialogue bar down to its `Skip` word, so the click does not land on `Auto` beside it.
+
+    Args:
+        box: An OCR Box whose text `SKIP_ONE` matches.
+
+    Returns:
+        A Box over that word, placed by how far along the text it starts.
+    """
+    match = SKIP_ONE.search(box.name)
+    per_char = box.width / len(box.name)
+    return Box(int(box.x + per_char * match.start()), box.y, int(per_char * len(match.group())), box.height, name=match.group())
+
+
 def stage_action(boxes, width, height):
     """Decide what to do with the screen showing while a stage is being played.
 
@@ -155,7 +172,7 @@ def stage_action(boxes, width, height):
     """
     everywhere = (0.0, 0.0, 1.0, 1.0)
     if found := within(boxes, width, height, SKIP_CORNER, SKIP_ONE):
-        return 'skip', found
+        return 'skip', skip_button(found)
     if (found := within(boxes, width, height, everywhere, DO_NOT_REMIND)) and within(boxes, width, height, everywhere, CONFIRM):
         return 'remind', found
     if found := within(boxes, width, height, everywhere, COMBAT_START):
@@ -296,7 +313,7 @@ class GlobalStoryTask(_SingleDailyFlow):
     def play_stage(self):
         """Play the stage whose panel is open, until its map is back.
 
-        An unknown screen is waited on and never clicked, so a defeat or anything new runs out the time and is left for `stop_flow` to save.
+        A line spoken mid-mission has no `Skip`, so once the stage has been pressed a screen with nothing recognised is tapped at `TAP_SPOT`.
 
         Returns:
             A `Played`, or None when the stage did not get back to its map.
@@ -340,6 +357,8 @@ class GlobalStoryTask(_SingleDailyFlow):
             elif maps >= MAP_LOST_LOOKS:
                 self.log_info('the stage panel closed without the stage running')
                 return None
+            elif action == 'wait' and presses and not self.find_boxes(boxes, match=STAGE_PANEL):
+                self.click_relative(*TAP_SPOT, after_sleep=2)
             else:
                 self.sleep(2)
         self.log_info(f'the stage did not get back to its map within {EVENT_BATTLE_TIME_OUT}s')
