@@ -13,6 +13,10 @@ from ok import Box
 from ok import find_boxes_by_name
 
 from src.core.BaseGfTask import map_re
+from src.region import GLOBAL_CHECKS_GROUP
+from src.region import GLOBAL_CHECKS_ICON
+from src.task_icons import ORANGE
+from src.task_icons import two_tone
 
 from .BaseGlobalTask import CONFIRM
 from .BaseGlobalTask import DO_NOT_REMIND
@@ -20,11 +24,19 @@ from .BaseGlobalTask import PAGE_DRAW_PAUSE
 from .BaseGlobalTask import POP_UPS
 from .BaseGlobalTask import PRESS_ATTEMPTS
 from .BaseGlobalTask import first_counter
+from .GlobalDailyTask import BANNER_SLOTS
+from .GlobalDailyTask import BANNER_SLOTS_DEFAULT
+from .GlobalDailyTask import BANNER_SLOTS_TEXT
 from .GlobalDailyTask import EVENT_BATTLE_TIME_OUT
+from .GlobalDailyTask import EVENT_SLOTS
 from .GlobalDailyTask import MAP_TITLE_BAND
+from .GlobalDailyTask import PART_BAND
+from .GlobalDailyTask import PART_NUMBER
 from .GlobalDailyTask import STAGE_PANEL
 from .GlobalDailyTask import STAGE_PIECE
 from .GlobalDailyTask import STAGE_STEP
+from .GlobalDailyTask import open_part_links
+from .GlobalDailyTask import parse_banner_slots
 from .VerifyTasks import _SingleDailyFlow
 
 # The strip a part's stage nodes are drawn in. It starts under the part's name and stops above the tab strip, and takes in the side stages that sit
@@ -70,8 +82,29 @@ STAGE_LIMIT = 60
 # The counter bottom left of a map: stars on the Story map, which is what says how a battle went.
 STAR_BAND = (0.05, 0.88, 0.2, 0.94)
 STARS_PER_STAGE = 3
+# A part card's links, its Story one and its Supply one. OCR usually reads the two as one box, such as "Story 23% Supply 100%".
+PART_LINK = re.compile(r'Story|Suppl', re.I)
+STORY_PERCENT = re.compile(r'Story\s*(\d+)\s*%', re.I)
+SUPPLY_PERCENT = re.compile(r'Suppl(?:y|ies)\s*(\d+)\s*%', re.I)
+STORY_TITLE = re.compile(r'^Story$', re.I)
+# How long a part's map gets to load off its card.
+MAP_LOAD_TIME_OUT = 10
 # The single-flow task's count rows.
 STAGES_PLAYED = 'Stages played'
+STARS = 'Stars'
+
+
+class Part(NamedTuple):
+    """One open part of an event, as its card shows it."""
+
+    # The part number off the card's title, such as 1.5, or 0 when it could not be read.
+    number: float
+    # The card's link, which opens the part's map.
+    link: Box
+    # The card's Story percentage, or None when it could not be read.
+    story: int | None
+    # The card's Supply percentage, or None when it could not be read.
+    supply: int | None
 
 
 class Played(NamedTuple):
@@ -140,10 +173,34 @@ def stage_action(boxes, width, height):
     return 'wait', None
 
 
+def read_cards(boxes, width):
+    """Read the open parts off an event page's cards.
+
+    Args:
+        boxes: What OCR read across the part cards.
+        width: Frame width in pixels.
+
+    Returns:
+        A `(parts, locked)` pair: the open `Part`s oldest first, and the numbers of the parts that are not open yet.
+    """
+    links = {}
+    for number, link in open_part_links(boxes, width, PART_LINK):
+        links.setdefault(number, []).append(link)
+
+    def percent(found, pattern):
+        """The percentage `pattern` reads in any of one card's links, or None."""
+        return next((int(match.group(1)) for link in found if (match := pattern.search(link.name))), None)
+
+    parts = [Part(number, found[0], percent(found, STORY_PERCENT), percent(found, SUPPLY_PERCENT)) for number, found in sorted(links.items())]
+    titled = {float(match.group(1)) for box in boxes if box.name and (match := PART_NUMBER.search(box.name))}
+    return parts, sorted(titled - links.keys())
+
+
 class GlobalStoryTask(_SingleDailyFlow):
     """Plays the uncleared Story and Supply stages of the running events."""
 
     flow = 'clear_event_story'
+    counts = (STAGES_PLAYED, STARS)
 
     def __init__(self, *args, **kwargs):
         """Build the task and the notes a run keeps.
@@ -153,6 +210,14 @@ class GlobalStoryTask(_SingleDailyFlow):
             **kwargs: Passed to the framework task.
         """
         super().__init__(*args, **kwargs)
+        self.name = 'Clear Event Story'
+        self.description = 'Plays every uncleared Story stage of each running event, then first-clears its Supply stages. Spends event tickets.'
+        self.group_name = GLOBAL_CHECKS_GROUP
+        self.group_icon = GLOBAL_CHECKS_ICON
+        self.icon = two_tone('event-story', ORANGE)
+        # Taken off with the other flows' settings, and put back alone, so this shows and saves Global Daily's value.
+        self.default_config[BANNER_SLOTS] = BANNER_SLOTS_DEFAULT
+        self.config_description[BANNER_SLOTS] = BANNER_SLOTS_TEXT
         # The direction and stage title of the last walking step, so a map that no longer moves is told apart from one that does.
         self.walked = None
         # Stages played this run, and the battles that came away with fewer than `STARS_PER_STAGE`.
@@ -375,8 +440,8 @@ class GlobalStoryTask(_SingleDailyFlow):
             return False
         self.stages_played += 1
         self.tally(STAGES_PLAYED, self.stages_played)
-        if played.fought and before is not None and (after := self.stars()) is not None and after - before < STARS_PER_STAGE:
-            self.log_info(f'{title or stage.name} finished with {after - before} of {STARS_PER_STAGE} stars')
+        if played.fought and before is not None and (after := self.stars()) is not None and after[0] - before[0] < STARS_PER_STAGE:
+            self.log_info(f'{title or stage.name} finished with {after[0] - before[0]} of {STARS_PER_STAGE} stars')
             self.short_stages.append(title or stage.name)
         return True
 
@@ -384,11 +449,11 @@ class GlobalStoryTask(_SingleDailyFlow):
         """Read the counter bottom left of the map.
 
         Returns:
-            How many are collected, or None when it could not be read.
+            A `(collected, total)` pair, or None when it could not be read.
         """
         for box in self.ocr(box=self.box_of_screen(*STAR_BAND)):
             if counter := first_counter(box.name):
-                return counter[0]
+                return counter
         return None
 
     def clear_from_spot(self, uses_tickets):
@@ -434,3 +499,110 @@ class GlobalStoryTask(_SingleDailyFlow):
             if not self.play(stage, seen):
                 return False
         return False
+
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # Running the events
+
+    def clear_event_story(self):
+        """Clear every open part of the event in each configured banner slot, then say how far each got."""
+        try:
+            slots = parse_banner_slots(self.config.get(BANNER_SLOTS))
+        except ValueError:
+            self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping the event story.', notify=True)
+            return
+        self.stages_played, self.short_stages = 0, []
+        stars = {}
+        self.report([slot for slot in slots if self.clear_event(slot, stars)], stars)
+
+    def read_parts(self, slot):
+        """Open an event from the home screen and read its part cards, leaving the event page up.
+
+        Args:
+            slot: Which banner to open, counting from 1 at the top.
+
+        Returns:
+            The `(parts, locked)` pair from `read_cards`, or None when the flow had to stop for this slot.
+        """
+        if not self.open_event(slot):
+            return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}') or None
+        boxes = self.find_boxes(self.ocr(box=self.box.bottom), boundary=self.box_of_screen(*PART_BAND))
+        if not any(box.name and PART_NUMBER.search(box.name) for box in boxes):
+            return self.stop_flow(f'The event in slot {slot} has no part cards, skipping.') or None
+        return read_cards(boxes, self.width)
+
+    def clear_event(self, slot, stars):
+        """Clear each open, unfinished part of one event.
+
+        Args:
+            slot: Which banner to open, counting from 1 at the top.
+            stars: Star counters as `(slot, part number) -> "12/51"`, added to here.
+
+        Returns:
+            True when the slot held an event with part cards, which is what there is to report on.
+        """
+        if not (cards := self.read_parts(slot)):
+            return False
+        parts, locked = cards
+        for number in locked:
+            self.log_info(f'Part {number:g} is not open yet.', notify=True)
+        self.go_home()
+        for part in parts:
+            if part.story == 100 and part.supply == 100:
+                self.log_info(f'Part {part.number:g} is already at 100%.', notify=True)
+                continue
+            # Read again, since the link has to be pressed on the page as it now is.
+            if not (cards := self.read_parts(slot)):
+                return True
+            fresh = next((card for card in cards[0] if card.number == part.number), None)
+            if not fresh:
+                self.stop_flow(f'Could not find the Part {part.number:g} card again, skipping it.', dump='event_story')
+            elif not self.clear_part(slot, fresh, stars):
+                self.stop_flow(f'Part {part.number:g} stopped early.', dump='event_story')
+            else:
+                self.go_home()
+        return True
+
+    def clear_part(self, slot, part, stars):
+        """Play one part's Story stages, then first-clear its Supply stages.
+
+        Args:
+            slot: The banner slot the part belongs to.
+            part: The `Part`, with the event page still up.
+            stars: Star counters, added to here.
+
+        Returns:
+            True when nothing is left that can be played, False when something was not understood.
+        """
+        self.log_info(f'opening Part {part.number:g}')
+        if not self.press_until(lambda: self.click(part.link) or True, STORY_TITLE, box=self.box_of_screen(*MAP_TITLE_BAND),
+                                time_out=MAP_LOAD_TIME_OUT, what=f'Part {part.number:g}'):
+            return False
+        if part.story != 100:
+            if not (self.clear_from_spot(False) and self.clear_side_stages()):
+                return False
+            if counter := self.stars():
+                stars[(slot, part.number)] = f'{counter[0]}/{counter[1]}'
+                self.tally(STARS, stars[(slot, part.number)])
+        return self.press_supply_tab() and self.clear_from_spot(True)
+
+    def report(self, slots, stars):
+        """Tell the user how far each part got, once.
+
+        Args:
+            slots: Banner slots that held an event with part cards.
+            stars: Star counters read on the Story maps.
+        """
+        lines = []
+        for slot in slots:
+            if not (cards := self.read_parts(slot)):
+                continue
+            for part in cards[0]:
+                story, supply = ('?' if value is None else f'{value}%' for value in (part.story, part.supply))
+                counter = stars.get((slot, part.number))
+                lines.append(f'Part {part.number:g} Story {story}, Supply {supply}' + (f', {counter} stars' if counter else ''))
+            self.go_home()
+        summary = f'Played {self.stages_played} stage(s). ' + '. '.join(lines)
+        if self.short_stages:
+            summary += f'. Under {STARS_PER_STAGE} stars: {", ".join(self.short_stages)}'
+        self.log_info(summary, notify=True)
