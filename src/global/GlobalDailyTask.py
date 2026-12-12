@@ -84,6 +84,10 @@ STAGE_STEP = 0.1
 EVENT_BATTLE_TIME_OUT = 900
 # Heads every stage panel, locked ones included, so it says a press opened something that Esc will close rather than leaving the map.
 STAGE_PANEL = re.compile(r'Recommended\s*Level', re.I)
+# An unlocked stage that has not been cleared draws `Auto` greyed out, and OCR reads it the same as a live one, so the button's background tells
+# them apart. It is dark navy on a live button, which covers over half of it, and a flat (102, 102, 102) on a greyed one, which covers none.
+AUTO_LIVE_COLOUR = {'r': (0, 60), 'g': (0, 70), 'b': (0, 80)}
+AUTO_LIVE_MIN = 0.2
 
 # Which banners hold the events worth running. Free text rather than a drop-down, because two events can
 # overlap and either one, or both, can be the ones to run.
@@ -1192,35 +1196,36 @@ class GlobalDailyTask(BaseGlobalTask):
             if not stage:
                 break
             self.click(stage)
-            if self.wait_ocr(match=AUTO, box=self.box.bottom_right, time_out=5):
+            auto = self.wait_ocr(match=AUTO, box=self.box.bottom_right, time_out=5)
+            if auto and self.calculate_color_percentage(AUTO_LIVE_COLOUR, auto[0]) >= AUTO_LIVE_MIN:
                 return stage
             if not self.ocr(match=STAGE_PANEL, box=self.box.right):
                 self.log_info(f'{stage.name} did not open, pressing it again')
                 continue
             self.log_info(f'{stage.name} offers no Auto, trying the stage before it')
             tried.add(stage.name)
-            # Closing the panel leaves the map where it was, so positions read before the press still hold.
             self.back()
             self.sleep(1)
             stage = self.supply_stage_left_of(stage, tried)
         return None
 
     def supply_stage_left_of(self, stage, tried):
-        """Find the next Supply stage back from `stage`, scrolling the row when it has run out.
+        """Find the stage before one that offered no Auto, on a map whose panel has just been closed.
+
+        Opening a panel moves the map to put that stage towards the left, and it stays there after Esc, which brings the stage before it into view.
+        The tried stage is found again by name. Its old position stands in when the name reads differently, as it does at the end of a map, where
+        opening a stage does not move anything.
 
         Args:
-            stage: The stage `Box` just tried, as read off the map that is up now.
-            tried: Labels already tried. A scroll moves every position, so after one these are what stops a stage being picked twice.
+            stage: The stage label `Box` just tried, from `last_supply_stage` or an earlier call.
+            tried: Names of the stages already opened, so a label is not picked twice.
 
         Returns:
-            The stage `Box`, or None when there was none further back.
+            The stage label `Box` to try next, or None when nothing further left was found.
         """
-        band = self.box_of_screen(*STAGE_BAND)
-        if before := rightmost_stage([box for box in self.ocr(box=band) if box.x < stage.x - self.width * STAGE_STEP]):
-            return before
-        self.swipe_relative(0.2, 0.5, 0.8, 0.5, duration=0.5, settle_time=1)
-        self.next_frame()
-        return rightmost_stage([box for box in self.ocr(box=band, log=True) if box.name not in tried])
+        boxes = self.ocr(box=self.box_of_screen(*STAGE_BAND), log=True)
+        current = next((box for box in boxes if box.name == stage.name), stage)
+        return rightmost_stage([box for box in boxes if box.name not in tried and box.x < current.x - self.width * STAGE_STEP])
 
     def last_supply_stage(self):
         """Scroll the Supply map to its right end and return the furthest-right stage label.
