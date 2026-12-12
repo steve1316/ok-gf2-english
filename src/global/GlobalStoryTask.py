@@ -24,6 +24,9 @@ from .BaseGlobalTask import PAGE_DRAW_PAUSE
 from .BaseGlobalTask import POP_UPS
 from .BaseGlobalTask import PRESS_ATTEMPTS
 from .BaseGlobalTask import first_counter
+from .GlobalDailyTask import AUTO
+from .GlobalDailyTask import AUTO_LIVE_COLOUR
+from .GlobalDailyTask import AUTO_LIVE_MIN
 from .GlobalDailyTask import BANNER_SLOTS
 from .GlobalDailyTask import EVENT_BATTLE_TIME_OUT
 from .GlobalDailyTask import EVENT_SLOTS
@@ -56,7 +59,7 @@ CHECK_MIN = 0.1
 # A locked stage's label is dimmed. The 95th percentile of its brightness read 87 to 89, against 228 on an unlocked one.
 LOCKED_BELOW = 160
 # The skip button of a dialogue, top right. A story dialogue also has `Skip All`, which the end anchor keeps out. A battle writes it `SKIP>>`.
-SKIP_ONE = re.compile(r'Skip(?!\s*All)[\s>»]*$', re.I)
+SKIP_ONE = re.compile(r'Skip(?!\s*All)[\s>\u00bb]*$', re.I)
 SKIP_CORNER = (0.6, 0.0, 1.0, 0.08)
 # Deploy screen, then the two screens that close a battle.
 COMBAT_START = re.compile(r'Combat\s*Start', re.I)
@@ -295,7 +298,8 @@ class GlobalStoryTask(_SingleDailyFlow):
             A `Played`, or None when the stage did not get back to its map.
         """
         title, fought, played = '', False, False
-        presses, maps = 0, 0
+        # A reminder is only confirmed when skipping raised it. Any other one, such as an offer to buy tickets, is left alone.
+        presses, maps, skipped = 0, 0, False
         deadline = time.time() + EVENT_BATTLE_TIME_OUT
         while time.time() < deadline:
             self.next_frame()
@@ -306,18 +310,25 @@ class GlobalStoryTask(_SingleDailyFlow):
                 # A panel once the stage has run is the next one's. Pressing it would play a stage nobody checked.
                 self.back()
                 return Played(fought, title)
-            if action == 'press' and presses < PRESS_ATTEMPTS:
+            if action == 'press':
+                if presses >= PRESS_ATTEMPTS:
+                    self.log_info('the stage panel stayed up, so the stage would not start')
+                    return None
                 title = title or self.read_title(boxes)
                 presses += 1
                 self.click(box, after_sleep=3)
-            elif action in ('skip', 'combat', 'confirm', 'popup'):
-                played = True
+            elif action in ('skip', 'combat', 'confirm'):
+                played, skipped = True, action == 'skip'
                 fought = fought or action == 'combat'
-                self.click(box, after_sleep=3 if action in ('combat', 'confirm') else 2)
+                self.click(box, after_sleep=2 if action == 'skip' else 3)
+            elif action == 'popup':
+                # Not proof the stage ran, since a refused press can raise one too.
+                skipped = False
+                self.click(box, after_sleep=2)
             elif action == 'completed':
-                played = True
+                played, skipped = True, False
                 self.click_relative(*COMPLETED_CLICK, after_sleep=2)
-            elif action == 'remind':
+            elif action == 'remind' and skipped:
                 self.click(box, after_sleep=0.2)
                 self.click(self.find_boxes(boxes, match=CONFIRM), after_sleep=2)
             elif maps >= 2 and played:
@@ -431,10 +442,16 @@ class GlobalStoryTask(_SingleDailyFlow):
         if not self.wait_ocr(match=STAGE_BUTTON, box=self.box.bottom_right, time_out=5):
             self.log_info(f'{stage.name} offers neither View nor Challenge')
             return False
-        title = self.read_title(self.ocr())
-        if title and title in seen:
-            # Refused before the press, which on a Supply stage would spend another ticket.
-            self.log_info(f'{title} was played and has no check mark, not playing it again')
+        boxes = self.ocr()
+        title = self.read_title(boxes)
+        auto = self.find_boxes(boxes, match=AUTO, boundary=self.box.bottom_right)
+        # Both refused before the press, which on a Supply stage would spend a ticket.
+        if auto and self.calculate_color_percentage(AUTO_LIVE_COLOUR, auto[0]) >= AUTO_LIVE_MIN:
+            self.log_info(f'{title or stage.name} offers a live Auto, so it is cleared already, not playing it')
+            return False
+        if title in seen:
+            # An unreadable title is remembered too, so a second one stops the part rather than replaying a stage for ever.
+            self.log_info(f'{title or "an unnamed stage"} may have been played with no check mark, not playing it again')
             return False
         seen.add(title)
         before = self.stars()
@@ -459,11 +476,8 @@ class GlobalStoryTask(_SingleDailyFlow):
                 return counter
         return None
 
-    def clear_from_spot(self, uses_tickets):
+    def clear_from_spot(self):
         """Play the stage under the chevron for as long as a new one keeps landing there.
-
-        Args:
-            uses_tickets: True on the Supply map, where every first clear costs an event ticket.
 
         Returns:
             True when there is nothing left to play there, False when the part has to stop.
@@ -474,11 +488,35 @@ class GlobalStoryTask(_SingleDailyFlow):
             stage = self.stage_on_spot()
             if not stage or self.is_cleared(stage) or self.is_locked(stage):
                 return True
-            if uses_tickets and self.no_event_tickets():
+            if not self.play(stage, seen):
+                return False
+        return False
+
+    def clear_supply(self, tickets):
+        """First-clear the Supply stages, one event ticket each.
+
+        The stage is not taken from under the chevron, since the Supply map stops scrolling before its last stages get there.
+
+        Args:
+            tickets: How many event tickets are left.
+
+        Returns:
+            True when nothing is left that can be played, False when the part has to stop.
+        """
+        seen = set()
+        for _ in range(STAGE_LIMIT):
+            self.sleep(PAGE_DRAW_PAUSE)
+            if not (stage := self.open_stage_in_view()):
+                # Looked at twice, since one read can lose a label.
+                self.sleep(PAGE_DRAW_PAUSE)
+                if not (stage := self.open_stage_in_view()):
+                    return True
+            if tickets <= 0:
                 self.log_info('No event tickets left for the rest of the Supply stages.', notify=True)
                 return True
             if not self.play(stage, seen):
                 return False
+            tickets -= 1
         return False
 
     def clear_side_stages(self):
@@ -549,11 +587,11 @@ class GlobalStoryTask(_SingleDailyFlow):
             return False
         parts, locked = cards
         for number in locked:
-            self.log_info(f'Part {number:g} is not open yet.', notify=True)
+            self.log_info(f'Part {number:g} is not open yet.')
         self.go_home()
         for part in parts:
             if part.story == 100 and part.supply == 100:
-                self.log_info(f'Part {part.number:g} is already at 100%.', notify=True)
+                self.log_info(f'Part {part.number:g} is already at 100%.')
                 continue
             # Read again, since the link has to be pressed on the page as it now is.
             if not (cards := self.read_parts(slot)):
@@ -579,16 +617,26 @@ class GlobalStoryTask(_SingleDailyFlow):
             True when nothing is left that can be played, False when something was not understood.
         """
         self.log_info(f'opening Part {part.number:g}')
-        if not self.press_until(lambda: self.click(part.link) or True, STORY_TITLE, box=self.box_of_screen(*MAP_TITLE_BAND),
-                                time_out=MAP_LOAD_TIME_OUT, what=f'Part {part.number:g}'):
+        def press_card():
+            # Only while the cards are still up, since a press repeated after a slow load would land on the map.
+            if self.find_boxes(self.ocr(box=self.box.bottom), match=PART_NUMBER, boundary=self.box_of_screen(*PART_BAND)):
+                self.click(part.link)
+            return True
+
+        if not self.press_until(press_card, STORY_TITLE, box=self.box_of_screen(*MAP_TITLE_BAND), time_out=MAP_LOAD_TIME_OUT,
+                                what=f'Part {part.number:g}'):
             return False
         if part.story != 100:
-            if not (self.clear_from_spot(False) and self.clear_side_stages()):
+            if not (self.clear_from_spot() and self.clear_side_stages()):
                 return False
             if counter := self.stars():
                 stars[(slot, part.number)] = f'{counter[0]}/{counter[1]}'
                 self.tally(STARS, stars[(slot, part.number)])
-        return self.press_supply_tab() and self.clear_from_spot(True)
+        # Read on the Story map and counted down from there. On the Supply map the corner often cannot be read.
+        if (tickets := self.event_tickets()) is None:
+            self.log_info(f'Could not read the ticket count, so Part {part.number:g} Supply is left alone.', notify=True)
+            return True
+        return self.press_supply_tab() and self.clear_supply(tickets)
 
     def report(self, slots, stars):
         """Tell the user how far each part got, once.
