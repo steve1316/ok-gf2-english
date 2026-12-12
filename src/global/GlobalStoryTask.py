@@ -51,8 +51,13 @@ SPOT_TOLERANCE = 0.05
 EDGE_MARGIN = 0.03
 # Two reads this close in height, and within `STAGE_STEP` across, are one label. The rows of a map are 0.15 apart.
 STAGE_ROW = 0.05
-# The check mark of a cleared stage, from the label's left edge and vertical centre.
-CHECK_REGION = (0.047, -0.043, 0.063, -0.013)
+# The check mark of a cleared stage: its top and bottom from the label's vertical centre, its width, and where it starts from the label's left and right
+# edges. The right edge holds for a longer code such as `KA-1-10`, where the mark sat 4 to 7 pixels right of every whole label. The left one still serves a
+# label that OCR cut short.
+CHECK_ROWS = (-0.043, -0.013)
+CHECK_WIDTH = 0.016
+CHECK_FROM_LEFT = 0.047
+CHECK_FROM_RIGHT = -0.005
 # The check is the game's orange. It covered 0.23 of the region on every cleared stage and 0.000 on every uncleared or locked one.
 CHECK_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 CHECK_MIN = 0.1
@@ -284,11 +289,11 @@ class GlobalStoryTask(_SingleDailyFlow):
         Returns:
             True when the orange check is beside it.
         """
-        left, top, right, bottom = CHECK_REGION
-        middle = label.y + label.height / 2
-        x, y = int(label.x + self.width * left), int(middle + self.height * top)
-        check = Box(x, y, int(self.width * (right - left)), int(self.height * (bottom - top)))
-        return self.calculate_color_percentage(CHECK_COLOUR, check) >= CHECK_MIN
+        top, bottom = CHECK_ROWS
+        y = int(label.y + label.height / 2 + self.height * top)
+        width, height = int(self.width * CHECK_WIDTH), int(self.height * (bottom - top))
+        starts = (label.x + self.width * CHECK_FROM_LEFT, label.x + label.width + self.width * CHECK_FROM_RIGHT)
+        return any(self.calculate_color_percentage(CHECK_COLOUR, Box(int(x), y, width, height)) >= CHECK_MIN for x in starts)
 
     def is_locked(self, label):
         """Whether a stage cannot be opened yet.
@@ -466,7 +471,7 @@ class GlobalStoryTask(_SingleDailyFlow):
         Returns:
             The leftmost such label Box, or None.
         """
-        limit = self.width * (1 - CHECK_REGION[2])
+        limit = self.width * (1 - CHECK_FROM_LEFT - CHECK_WIDTH)
         if labels is None:
             labels = self.stage_labels()
         return next((label for label in labels if label.x < limit and not self.is_cleared(label) and not self.is_locked(label)), None)
