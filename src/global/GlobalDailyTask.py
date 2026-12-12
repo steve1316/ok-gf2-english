@@ -8,7 +8,7 @@ from src.core.BaseGfTask import map_re, parse_time_option
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
+from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
 
 # Event. Banners stack down the top-left of the home screen, up to four at a time, and the event worth
 # running is not always the top one. Only the first banner has a measured position - every event draws its
@@ -37,7 +37,11 @@ MAP_TITLE_BAND = (0.30, 0.03, 0.70, 0.14)
 # A part card's link. Chiral Redundancy wrote "Supplies 0%" and Iliad writes "Supply 0%/100%".
 SUPPLY_LINK = re.compile(r'Suppl(?:y|ies)', re.I)
 NOT_ENABLED = re.compile(r'Not\s*enabled', re.I)
-PART_NUMBER = re.compile(r'Part\s*(\d+)', re.I)
+# A card with nothing cleared has no stage that offers Auto, so there is nothing on its map to run. When OCR reads the percentage apart from
+# the link this does not match, and the card is kept rather than dropped.
+SUPPLY_UNTOUCHED = re.compile(r'Suppl(?:y|ies)\s*0\s*%', re.I)
+# Parts come in halves too, and Iliad's `Part 1.5` is a later part than `Part 1`.
+PART_NUMBER = re.compile(r'Part\s*(\d+(?:\.\d+)?)', re.I)
 # How far across one column of cards its text may spread, as a fraction of frame width. Chiral's two cards
 # sit at opposite ends of the page, two thirds of the frame apart, so this takes in a whole card and never
 # its neighbour. Iliad also stacks two cards up the right side, and those are told apart by height.
@@ -72,7 +76,14 @@ STAGE_PIECE = re.compile(r'^[A-Z]{1,2}-')
 # a whole one share their left edge to within a pixel, and Iliad's stages sit 0.24 of the frame apart, so this sits well clear of both.
 STAGE_SETTLED = 0.03
 STAGE_SWIPES = 5
+# A part has five Supply stages, so this reaches all of them with one look to spare for a label that read differently the second time.
+SUPPLY_TRIES = 6
+# How far left of the last stage tried the next one must sit, as a fraction of frame width. Stages are 0.24 apart, so this cannot re-pick the
+# same one and cannot skip its neighbour.
+STAGE_STEP = 0.1
 EVENT_BATTLE_TIME_OUT = 900
+# Heads every stage panel, locked ones included, so it says a press opened something that Esc will close rather than leaving the map.
+STAGE_PANEL = re.compile(r'Recommended\s*Level', re.I)
 
 # Which banners hold the events worth running. Free text rather than a drop-down, because two events can
 # overlap and either one, or both, can be the ones to run.
@@ -630,20 +641,20 @@ def banner_position(slot):
 def pick_supplies_link(boxes, width):
     """Choose which part's Supply link to open, on an event page that splits its modes into parts.
 
-    The later part is the one worth running, and a part that has not opened yet says "Not enabled" above its own title, so the pick is the highest
-    numbered part that does not. Text belongs to the card whose title sits nearest it in the same column, since some events stack two cards up one
-    side of the page. A card whose number could not be read sorts below every numbered one and falls back on its position, which leaves a single-part
-    event working without a case of its own.
+    The later part is the one worth running, so the pick is the highest numbered part that can be run. A part that has not opened yet says
+    "Not enabled" above its own title, and one with nothing cleared reads `Supply 0%`, so neither counts. Text belongs to the card whose title
+    sits nearest it in the same column, since some events stack two cards up one side of the page. A card whose number could not be read sorts
+    below every numbered one and falls back on its position, which leaves a single-part event working without a case of its own.
 
     Args:
         boxes: What OCR read across the part cards.
         width: Frame width in pixels, for measuring how far apart two boxes are.
 
     Returns:
-        The link Box to click, or None when nothing there was a part that has opened.
+        The link Box to click, or None when nothing there was an open part with a Supply stage cleared.
     """
     spread = width * CARD_SPREAD
-    numbered = [(box, int(found.group(1))) for box in boxes if box.name and (found := PART_NUMBER.search(box.name))]
+    numbered = [(box, float(found.group(1))) for box in boxes if box.name and (found := PART_NUMBER.search(box.name))]
 
     def near(box, other):
         """Whether `box` and `other` sit in the same column of cards."""
@@ -659,7 +670,11 @@ def pick_supplies_link(boxes, width):
         return next((number for box, number in numbered if box is title), 0)
 
     locked = find_boxes_by_name(boxes, NOT_ENABLED)
-    open_links = [link for link in find_boxes_by_name(boxes, SUPPLY_LINK) if not any(near(lock, link) and title_of(lock) is title_of(link) for lock in locked)]
+    open_links = [
+        link
+        for link in find_boxes_by_name(boxes, SUPPLY_LINK)
+        if not SUPPLY_UNTOUCHED.search(link.name) and not any(near(lock, link) and title_of(lock) is title_of(link) for lock in locked)
+    ]
     if not open_links:
         return None
     return max(open_links, key=lambda link: (part_of(link), link.x))
@@ -1035,7 +1050,7 @@ class GlobalDailyTask(BaseGlobalTask):
     # Event Supply
 
     def run_event_supply(self):
-        """Auto-battle the last Supply stage of the event in each configured banner slot."""
+        """Auto-battle the last cleared Supply stage of the event in each configured banner slot."""
         self.info_set('current_task', 'run_event_supply')
         try:
             slots = parse_banner_slots(self.config.get(BANNER_SLOTS))
@@ -1071,12 +1086,13 @@ class GlobalDailyTask(BaseGlobalTask):
         if self.no_event_tickets():
             return self.stop_flow('No event tickets left, so there is nothing to run.')
         if not self.open_supply_map():
+            if self.ocr(match=SUPPLY_UNTOUCHED, box=self.box.bottom):
+                return self.stop_flow('Nothing is cleared in any open Supply part yet, so there is nothing to auto-battle.')
             return self.stop_flow('This event has no Supply mode, skipping.', dump='no_supply_mode')
-        stage = self.last_supply_stage()
+        stage = self.open_repeatable_supply_stage()
         if not stage:
-            return self.stop_flow('Found no Supply stages on the map, skipping.', dump='event_supply_no_stages')
+            return self.stop_flow('Found no Supply stage that offers Auto, skipping.', dump='event_supply_no_stages')
         self.log_info(f'running event supply stage {stage.name}')
-        self.click(stage)
         if not self.run_auto_battles(EVENT_BATTLE_TIME_OUT):
             return self.stop_flow('Could not run the Supply auto battles, skipping.', dump='event_supply_auto_battles')
         self.go_home()
@@ -1161,6 +1177,50 @@ class GlobalDailyTask(BaseGlobalTask):
         if not any(box.name and PART_NUMBER.search(box.name) for box in cards) and (direct := self.find_boxes(boxes, match=SUPPLY, boundary=self.box.bottom_right)):
             return direct[0]
         return pick_supplies_link(cards, self.width)
+
+    def open_repeatable_supply_stage(self):
+        """Open the furthest-right Supply stage that can be auto-battled.
+
+        Only a cleared stage offers Auto. On a partly cleared map the last stages are locked or not yet won, so this steps left until one does.
+
+        Returns:
+            The stage `Box`, with its panel left open, or None when no stage offered Auto.
+        """
+        stage = self.last_supply_stage()
+        tried = set()
+        for _ in range(SUPPLY_TRIES):
+            if not stage:
+                break
+            self.click(stage)
+            if self.wait_ocr(match=AUTO, box=self.box.bottom_right, time_out=5):
+                return stage
+            if not self.ocr(match=STAGE_PANEL, box=self.box.right):
+                self.log_info(f'{stage.name} did not open, pressing it again')
+                continue
+            self.log_info(f'{stage.name} offers no Auto, trying the stage before it')
+            tried.add(stage.name)
+            # Closing the panel leaves the map where it was, so positions read before the press still hold.
+            self.back()
+            self.sleep(1)
+            stage = self.supply_stage_left_of(stage, tried)
+        return None
+
+    def supply_stage_left_of(self, stage, tried):
+        """Find the next Supply stage back from `stage`, scrolling the row when it has run out.
+
+        Args:
+            stage: The stage `Box` just tried, as read off the map that is up now.
+            tried: Labels already tried. A scroll moves every position, so after one these are what stops a stage being picked twice.
+
+        Returns:
+            The stage `Box`, or None when there was none further back.
+        """
+        band = self.box_of_screen(*STAGE_BAND)
+        if before := rightmost_stage([box for box in self.ocr(box=band) if box.x < stage.x - self.width * STAGE_STEP]):
+            return before
+        self.swipe_relative(0.2, 0.5, 0.8, 0.5, duration=0.5, settle_time=1)
+        self.next_frame()
+        return rightmost_stage([box for box in self.ocr(box=band, log=True) if box.name not in tried])
 
     def last_supply_stage(self):
         """Scroll the Supply map to its right end and return the furthest-right stage label.
