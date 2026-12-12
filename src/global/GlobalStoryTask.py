@@ -76,6 +76,14 @@ MAP_TITLE = re.compile(r'^(?:Story|Supply)$', re.I)
 COMPLETED_CLICK = (0.5, 0.93)
 # Where a tap moves on a line spoken mid-mission, which has no `Skip`. Sky on both maps, above the side stages and clear of the corner buttons.
 TAP_SPOT = (0.5, 0.2)
+# A fight is told by its turn counter, top left. A line spoken mid-mission hides it along with the rest of the battle screen.
+BATTLE_TURN = re.compile(r'\d+\s*/\s*\d+\s*Turn|^Turn$', re.I)
+TURN_BAND = (0.0, 0.08, 0.2, 0.15)
+# The battle screen's auto toggle, the loop arrows second from the left at top right. It is orange while on. The range takes in the dimmed
+# orange of an attack animation, which read about (128, 100, 30).
+AUTO_TOGGLE = (0.867, 0.026, 0.892, 0.059)
+AUTO_ON_COLOUR = {'r': (90, 255), 'g': (60, 200), 'b': (0, 70)}
+AUTO_ON_MIN = 0.1
 # The stage's name in the panel header, under its recommended level. It tells stages apart where their map labels read alike.
 STAGE_TITLE_BAND = (0.74, 0.095, 1.0, 0.16)
 # How many looks in a row may show the bare map, with nothing played yet, before the panel is taken to have closed on a lost press.
@@ -165,28 +173,33 @@ def stage_action(boxes, width, height):
         height: Frame height in pixels.
 
     Returns:
-        An (action, Box) pair. The action is `skip`, `remind`, `combat`, `confirm`, `completed`, `popup`, `press`, `map` or `wait`, and the Box is
-        what to click for it, or None where there is nothing to.
+        An (action, Box) pair. The action is `skip`, `remind`, `combat`, `confirm`, `completed`, `popup`, `battle`, `press`, `map` or `wait`, and the
+        Box is what to click for it, or None where there is nothing to.
     """
-    everywhere = (0.0, 0.0, 1.0, 1.0)
-    if found := within(boxes, width, height, SKIP_CORNER, SKIP_ONE):
+    def find(pattern, region=(0.0, 0.0, 1.0, 1.0)):
+        """The first box in `region` that reads as `pattern`, or None."""
+        return within(boxes, width, height, region, pattern)
+
+    if found := find(SKIP_ONE, SKIP_CORNER):
         return 'skip', skip_button(found)
-    if (found := within(boxes, width, height, everywhere, DO_NOT_REMIND)) and within(boxes, width, height, everywhere, CONFIRM):
+    if (found := find(DO_NOT_REMIND)) and find(CONFIRM):
         return 'remind', found
-    if found := within(boxes, width, height, everywhere, COMBAT_START):
+    if found := find(COMBAT_START):
         return 'combat', found
-    panel = within(boxes, width, height, everywhere, STAGE_PANEL)
-    confirm = within(boxes, width, height, BOTTOM_RIGHT, CONFIRM_BUTTON)
-    if confirm and not panel and within(boxes, width, height, everywhere, OBJECTIVES):
+    panel = find(STAGE_PANEL)
+    confirm = find(CONFIRM_BUTTON, BOTTOM_RIGHT)
+    if confirm and not panel and find(OBJECTIVES):
         return 'confirm', confirm
-    if found := within(boxes, width, height, everywhere, COMPLETED):
+    if found := find(COMPLETED):
         return 'completed', found
-    if found := within(boxes, width, height, everywhere, POP_UPS):
+    if found := find(POP_UPS):
         return 'popup', found
+    if found := find(BATTLE_TURN, TURN_BAND):
+        return 'battle', found
     if panel:
-        button = within(boxes, width, height, BOTTOM_RIGHT, STAGE_BUTTON)
+        button = find(STAGE_BUTTON, BOTTOM_RIGHT)
         return ('press', button) if button else ('wait', None)
-    if found := within(boxes, width, height, MAP_TITLE_BAND, MAP_TITLE):
+    if found := find(MAP_TITLE, MAP_TITLE_BAND):
         return 'map', found
     return 'wait', None
 
@@ -309,7 +322,7 @@ class GlobalStoryTask(_SingleDailyFlow):
     def play_stage(self):
         """Play the stage whose panel is open, until its map is back.
 
-        A line spoken mid-mission has no `Skip`, so once the stage has been pressed a screen with nothing recognised is tapped at `TAP_SPOT`.
+        A fight has its auto toggle turned on when it is off. A line spoken mid-mission has no `Skip`, so once the stage has been pressed a screen with nothing recognised is tapped at `TAP_SPOT`.
 
         Returns:
             A `Played`, or None when the stage did not get back to its map.
@@ -317,6 +330,8 @@ class GlobalStoryTask(_SingleDailyFlow):
         title, fought, played = '', False, False
         # A reminder is only confirmed when skipping raised it. Any other one, such as an offer to buy tickets, is left alone.
         presses, maps, skipped = 0, 0, False
+        # Looks in a row at a fight with auto off. One look can catch the toggle mid-change, and pressing it then would turn it off.
+        unlit = 0
         deadline = time.time() + EVENT_BATTLE_TIME_OUT
         while time.time() < deadline:
             self.next_frame()
@@ -342,6 +357,16 @@ class GlobalStoryTask(_SingleDailyFlow):
                 # Not proof the stage ran, since a refused press can raise one too.
                 skipped = False
                 self.click(box, after_sleep=2)
+            elif action == 'battle':
+                played, skipped, fought = True, False, True
+                lit = self.calculate_color_percentage(AUTO_ON_COLOUR, self.box_of_screen(*AUTO_TOGGLE)) >= AUTO_ON_MIN
+                unlit = 0 if lit else unlit + 1
+                if unlit >= 2:
+                    self.log_info('auto is off in this battle, turning it on')
+                    self.click_relative((AUTO_TOGGLE[0] + AUTO_TOGGLE[2]) / 2, (AUTO_TOGGLE[1] + AUTO_TOGGLE[3]) / 2, after_sleep=2)
+                    unlit = 0
+                else:
+                    self.sleep(2)
             elif action == 'completed':
                 played, skipped = True, False
                 self.click_relative(*COMPLETED_CLICK, after_sleep=2)
