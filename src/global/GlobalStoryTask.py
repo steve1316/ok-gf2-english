@@ -47,6 +47,11 @@ TREE_BAND = (0.0, 0.27, 1.0, 0.70)
 # stage lands at (0.377, 0.331), outside the tolerance on purpose.
 STAGE_SPOT = (0.359, 0.488)
 SPOT_TOLERANCE = 0.05
+# How far apart the stages of a row sit, 460 pixels at 1920 wide. A story label often goes unread behind its waveform, so the walk presses this far
+# from the spot before taking it that no stage is there.
+STAGE_PITCH = 0.24
+# How long that press gets to raise a panel. Nothing comes up where there is no stage.
+PITCH_PANEL_WAIT = 3
 # A label this close to the left edge is cut off by it, and pressing what is left of it lands on the back button's column.
 EDGE_MARGIN = 0.03
 # Two reads this close in height, and within `STAGE_STEP` across, are one label. The rows of a map are 0.15 apart.
@@ -93,8 +98,8 @@ AUTO_ON_MIN = 0.1
 STAGE_TITLE_BAND = (0.74, 0.095, 1.0, 0.16)
 # How many looks in a row may show the bare map, with nothing played yet, before the panel is taken to have closed on a lost press.
 MAP_LOST_LOOKS = 10
-# How many stages a walk pulls across before giving up on finding the end, and how many stages one pass plays at most. A part has about 25.
-TREE_STEPS = 30
+# How many stages a walk pulls across before giving up on finding the end, and how many stages one pass plays at most. Part 1 has 24 along its main line alone.
+TREE_STEPS = 45
 STAGE_LIMIT = 60
 # The counter bottom left of a map: stars on the Story map, which is what says how a battle went.
 STAR_BAND = (0.05, 0.88, 0.2, 0.94)
@@ -419,7 +424,8 @@ class GlobalStoryTask(_SingleDailyFlow):
     def walk_tree(self, direction, labels=None):
         """Move the map along by opening the outermost stage that way and closing it again, since a swipe does nothing on it.
 
-        The end is reached when no stage lies past the spot, or when the stage pulled across is the one pulled across last time.
+        With no label read past the spot, the place where the next stage would sit is pressed. The end is reached when that raises no panel, or when
+        the stage pulled across is the one pulled across last time.
 
         Args:
             direction: -1 to walk left, 1 to walk right.
@@ -435,10 +441,13 @@ class GlobalStoryTask(_SingleDailyFlow):
             return None
         spot = STAGE_SPOT[0] * self.width
         beyond = [label for label in labels if (label.x + label.width / 2 - spot) * direction > self.width * STAGE_STEP]
-        if not beyond:
-            return False
-        if not self.open_panel(beyond[-1] if direction > 0 else beyond[0]):
-            return None
+        if beyond:
+            if not self.open_panel(beyond[-1] if direction > 0 else beyond[0]):
+                return None
+        else:
+            self.click_relative(STAGE_SPOT[0] + direction * STAGE_PITCH, STAGE_SPOT[1])
+            if not self.wait_ocr(match=STAGE_PANEL, box=self.box.right, time_out=PITCH_PANEL_WAIT):
+                return False
         title = self.read_title(self.ocr())
         self.back()
         self.sleep(1)
