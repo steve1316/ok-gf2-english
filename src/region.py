@@ -74,6 +74,7 @@ GLOBAL_TASKS = [
     ["src.global.VerifyTasks", "RunCrewDeck"],
     ["src.global.VerifyTasks", "RunWishlist"],
     ["src.global.VerifyTasks", "RunBossFight"],
+    ["src.global.GlobalStoryTask", "GlobalStoryTask"],
 ]
 
 region_option = ConfigOption(

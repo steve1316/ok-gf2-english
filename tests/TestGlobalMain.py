@@ -107,18 +107,29 @@ class TestGlobalMain(TaskTestCase):
         self.assertIsNotNone(stage)
         self.assertGreater(stage.x, 1200, f'expected KF-1-5, the rightmost stage, got {stage.name!r} at {stage.x}')
 
+    def test_the_third_banner_is_clicked_where_a_scrolled_list_puts_it(self):
+        """The list sat 48 pixels up and the fixed spot for slot 3 fell in the gap under Iliad."""
+        self.set_image('tests/images/home_banners_scrolled.jpg')
+        clicks = []
+        with mock.patch.object(self.task, 'click_relative', lambda x, y: clicks.append(y * self.task.height)), \
+                mock.patch.object(self.task, 'wait_page', return_value=True):
+            self.task.open_event(3)
+        self.assertAlmostEqual(292, clicks[0], delta=8)
+
     def test_a_locked_part_card_is_not_taken_for_the_supply_button(self):
         """Iliad's locked Part 1.5 card reads "Story 0% Supply 0%" right where older events kept a bare Supply button.
 
         Both frames are the Iliad page with only Part 1 open. The release run pressed the locked card three times and gave up.
         """
         daily = importlib.import_module('src.global.GlobalDailyTask')
-        for name in ('event_parts_locked_part_right', 'event_parts_supply_100'):
-            self.set_image(f'tests/images/{name}.jpg')
-            entry = self.task.supply_entry()
-            self.assertIsNotNone(entry, name)
-            self.assertLess(entry.x, self.task.width / 2, f'{name} should open Part 1, got {entry.name!r} at {entry.x}')
-            self.assertFalse(daily.SUPPLY.search(entry.name), f'{name} should open a card, not press {entry.name!r} as the Supply button')
+        self.set_image('tests/images/event_parts_supply_100.jpg')
+        entry = self.task.supply_entry()
+        self.assertIsNotNone(entry)
+        self.assertLess(entry.x, self.task.width / 2, f'should open Part 1, got {entry.name!r} at {entry.x}')
+        self.assertFalse(daily.SUPPLY.search(entry.name), f'should open a card, not press {entry.name!r} as the Supply button')
+        # Part 1 has nothing cleared here, so there is nothing to open at all, and least of all the locked card.
+        self.set_image('tests/images/event_parts_locked_part_right.jpg')
+        self.assertIsNone(self.task.supply_entry())
 
     def press(self, method, found, **kwargs):
         """Run one press with the reads and the input stubbed out.
@@ -202,13 +213,13 @@ class TestGlobalMain(TaskTestCase):
         """Shortcuts and scheduled tasks run a task by its `-t N` position, so grouping and hiding must leave the order alone."""
         names = list(self.built_tasks())
         self.assertEqual(['DiagnosisTask', 'GlobalDailyTask', 'GlobalWeeklyTask', 'RunGoHome', 'RunStartLoop', 'RunShop', 'RunEventSupply',
-                          'RunBoundaryPush', 'RunPeakValue', 'RunCrewDeck', 'RunWishlist', 'RunBossFight'], names[names.index('DiagnosisTask'):])
+                          'RunBoundaryPush', 'RunPeakValue', 'RunCrewDeck', 'RunWishlist', 'RunBossFight', 'GlobalStoryTask'], names[names.index('DiagnosisTask'):])
 
     def test_every_shipped_icon_is_used_and_loads_as_plain_paths(self):
         """Qt's SVG Tiny renderer drops CSS, filters and text without complaint, so they would only show up as a blank row."""
         task_icons = importlib.import_module('src.task_icons')
         shipped = sorted(task_icons.ICON_DIR.glob('*.svg'))
-        self.assertEqual(14, len(shipped))
+        self.assertEqual(15, len(shipped))
         for path in shipped:
             with self.subTest(path.name):
                 markup = path.read_text(encoding='ascii')
@@ -731,7 +742,7 @@ class TestSuppliesLink(unittest.TestCase):
             A list of `Box`.
         """
         title = f'Chiral Redundancy - Part {number}' if number else 'Chiral Redundancy'
-        boxes = [self.text(x, title), self.text(x, 'Supplies 0%')]
+        boxes = [self.text(x, title), self.text(x, 'Supplies 40%')]
         if locked:
             boxes.insert(0, self.text(x, 'Not enabled'))
         return boxes
@@ -746,8 +757,8 @@ class TestSuppliesLink(unittest.TestCase):
             A list of `Box`.
         """
         cards = {
-            '1': (Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 0%')),
-            '1.5': (Box(1705, 820, 132, 38, name='Not enabled'), Box(1666, 862, 170, 27, name='lliad - Part 1.5'), Box(1620, 891, 216, 34, name='Story 0% Supply 0%')),
+            '1': (Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 40%')),
+            '1.5': (Box(1705, 820, 132, 38, name='Not enabled'), Box(1666, 862, 170, 27, name='lliad - Part 1.5'), Box(1620, 891, 216, 34, name='Story 0% Supply 40%')),
             '2': (Box(1687, 939, 142, 40, name='Not enabled'), Box(1670, 979, 148, 28, name='Iliad-Part2'), Box(1717, 1002, 98, 41, name='Story0%')),
         }
         return [box for part, card in cards.items() for box in card if part not in open_parts or box.name != 'Not enabled']
@@ -765,6 +776,11 @@ class TestSuppliesLink(unittest.TestCase):
         picked = self.pick(self.card(self.LEFT_CARD, 1) + self.card(self.RIGHT_CARD, 2, locked=True))
         self.assertEqual(self.LEFT_CARD, picked.x)
 
+    def test_a_part_with_nothing_cleared_is_passed_over(self):
+        """A `Supply 0%` card has no stage that offers Auto, so the part behind it is the one to run."""
+        later = [self.text(self.RIGHT_CARD, 'Chiral Redundancy - Part 2'), self.text(self.RIGHT_CARD, 'Supplies 0%')]
+        self.assertEqual(self.LEFT_CARD, self.pick(self.card(self.LEFT_CARD, 1) + later).x)
+
 
 class _EventPage:
     """A stand-in for the daily task, scripted with which layout the event uses and how many presses its fade-in eats.
@@ -774,6 +790,7 @@ class _EventPage:
     """
 
     open_supply_map = GlobalDailyTask.open_supply_map
+    press_supply_tab = GlobalDailyTask.press_supply_tab
     press_until = BaseGlobalTask.press_until
     wait_page = BaseGlobalTask.wait_page
     # Referenced by `open_supply_map` as the thing to wait on. The stubbed `wait_until` below never calls it.
@@ -1994,6 +2011,7 @@ class TestSingleFlowConfig(unittest.TestCase):
         daily = importlib.import_module('src.global.GlobalDailyTask')
         task = types.SimpleNamespace(
             flow=flow,
+            keeps=(),
             default_config=({key: True for key, _, _ in daily.FLOWS} | {key: default for key, default, _ in daily.WALK_OPTIONS}
                             | {key: default for key, default, _ in daily.STATION_TOGGLES}
                             | {daily.BANNER_SLOTS: daily.BANNER_SLOTS_DEFAULT}),

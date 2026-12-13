@@ -34,7 +34,7 @@ def _strip_flow_toggles(task, flows):
         # settings only belong on the task that runs that flow - on any other they would be dead knobs,
         # which is how every single-flow task ended up offering the Crew Deck walk timings.
         for nested in task.default_config_group.pop(key, []):
-            if method != task.flow:
+            if method != task.flow and nested not in task.keeps:
                 task.default_config.pop(nested, None)
                 task.config_description.pop(nested, None)
 
@@ -143,6 +143,8 @@ class _SingleFlow:
     icon_name = None
     # The rows the flow's `tally` calls fill, listed from the start so the table does not grow as it goes.
     counts = ()
+    # Settings of other flows that this task also reads, so they are not taken off with those flows.
+    keeps = ()
     # One flow has the table to itself, so its counts get rows of their own.
     tally_rows = True
 
