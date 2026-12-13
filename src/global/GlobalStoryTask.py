@@ -18,28 +18,26 @@ from src.region import GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE
 from src.task_icons import two_tone
 
+from .BaseGlobalTask import AUTO
 from .BaseGlobalTask import CONFIRM
 from .BaseGlobalTask import DO_NOT_REMIND
 from .BaseGlobalTask import PAGE_DRAW_PAUSE
 from .BaseGlobalTask import POP_UPS
 from .BaseGlobalTask import PRESS_ATTEMPTS
 from .BaseGlobalTask import first_counter
-from .GlobalDailyTask import AUTO
-from .GlobalDailyTask import AUTO_LIVE_COLOUR
-from .GlobalDailyTask import AUTO_LIVE_MIN
 from .GlobalDailyTask import BANNER_SLOTS
 from .GlobalDailyTask import BANNER_SLOTS_DEFAULT
 from .GlobalDailyTask import BANNER_SLOTS_TEXT
 from .GlobalDailyTask import EVENT_BATTLE_TIME_OUT
-from .GlobalDailyTask import EVENT_SLOTS
 from .GlobalDailyTask import MAP_TITLE_BAND
 from .GlobalDailyTask import PART_BAND
 from .GlobalDailyTask import PART_NUMBER
 from .GlobalDailyTask import STAGE_PANEL
 from .GlobalDailyTask import STAGE_PIECE
 from .GlobalDailyTask import STAGE_STEP
+from .GlobalDailyTask import TAB_BADGE_COLOUR
+from .GlobalDailyTask import names_a_part
 from .GlobalDailyTask import open_part_links
-from .GlobalDailyTask import parse_banner_slots
 from .VerifyTasks import _SingleDailyFlow
 
 # The strip a part's stage nodes are drawn in. It starts under the part's name and stops above the tab strip, and takes in the side stages that sit
@@ -64,7 +62,7 @@ CHECK_REGION = (0.047, -0.043, 0.063, -0.013)
 # while the region above still serves a label that OCR cut short.
 CHECK_AFTER = (-0.005, 0.011)
 # The check is the game's orange. It covered 0.23 of the region on every cleared stage and 0.000 on every uncleared or locked one.
-CHECK_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
+CHECK_COLOUR = TAB_BADGE_COLOUR
 CHECK_MIN = 0.1
 # A locked stage's label is dimmed. The 95th percentile of its brightness read 87 to 89, against 228 on an unlocked one.
 LOCKED_BELOW = 160
@@ -279,7 +277,7 @@ class GlobalStoryTask(_SingleDailyFlow):
         # Taken off with the other flows' settings, and put back alone, so this shows and saves Global Daily's value.
         self.default_config[BANNER_SLOTS] = BANNER_SLOTS_DEFAULT
         self.config_description[BANNER_SLOTS] = BANNER_SLOTS_TEXT
-        # The direction and stage title of the last walking step, so a map that no longer moves is told apart from one that does.
+        # The stage title the last walking step pulled across, so a map that no longer moves is told apart from one that does.
         self.walked = None
         # Stages played this run, and the battles that came away with fewer than `STARS_PER_STAGE`.
         self.stages_played = 0
@@ -354,7 +352,8 @@ class GlobalStoryTask(_SingleDailyFlow):
     def play_stage(self):
         """Play the stage whose panel is open, until its map is back.
 
-        A fight has its auto toggle turned on when it is off. A line spoken mid-mission has no `Skip`, so once the stage has been pressed a screen with nothing recognised is tapped at `TAP_SPOT`.
+        A fight has its auto toggle turned on when it is off. A line spoken mid-mission has no `Skip`, so once the stage has been pressed a
+        screen with nothing recognised is tapped at `TAP_SPOT`.
 
         Returns:
             A `Played`, or None when the stage did not get back to its map.
@@ -474,9 +473,9 @@ class GlobalStoryTask(_SingleDailyFlow):
         title = self.read_title(self.ocr())
         self.back()
         self.sleep(1)
-        if title and self.walked == (direction, title):
+        if title and title == self.walked:
             return False
-        self.walked = (direction, title)
+        self.walked = title
         return True
 
     def walk_to_start(self):
@@ -522,7 +521,7 @@ class GlobalStoryTask(_SingleDailyFlow):
         title = self.read_title(boxes)
         auto = self.find_boxes(boxes, match=AUTO, boundary=self.box.bottom_right)
         # Both refused before the press, which on a Supply stage would spend a ticket.
-        if auto and self.calculate_color_percentage(AUTO_LIVE_COLOUR, auto[0]) >= AUTO_LIVE_MIN:
+        if auto and self.auto_is_live(auto[0]):
             self.log_info(f'{title or stage.name} offers a live Auto, so it is cleared already, not playing it')
             return False
         if title in seen:
@@ -623,10 +622,7 @@ class GlobalStoryTask(_SingleDailyFlow):
 
     def clear_event_story(self):
         """Clear every open part of the event in each configured banner slot, then say how far each got."""
-        try:
-            slots = parse_banner_slots(self.config.get(BANNER_SLOTS))
-        except ValueError:
-            self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping the event story.', notify=True)
+        if (slots := self.configured_slots('the event story')) is None:
             return
         self.stages_played, self.short_stages = 0, []
         stars = {}
@@ -644,7 +640,7 @@ class GlobalStoryTask(_SingleDailyFlow):
         if not self.open_event(slot):
             return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}') or None
         boxes = self.find_boxes(self.ocr(box=self.box.bottom), boundary=self.box_of_screen(*PART_BAND))
-        if not any(box.name and PART_NUMBER.search(box.name) for box in boxes):
+        if not names_a_part(boxes):
             return self.stop_flow(f'The event in slot {slot} has no part cards, skipping.') or None
         return read_cards(boxes, self.width)
 
@@ -705,8 +701,8 @@ class GlobalStoryTask(_SingleDailyFlow):
             if not (self.clear_from_spot() and self.clear_side_stages()):
                 return False
             if counter := self.stars():
-                stars[(slot, part.number)] = f'{counter[0]}/{counter[1]}'
-                self.tally(STARS, stars[(slot, part.number)])
+                stars[(slot, part.number)] = text = f'{counter[0]}/{counter[1]}'
+                self.tally(STARS, text)
         # Read on the Story map and counted down from there. On the Supply map the corner often cannot be read.
         if (tickets := self.event_tickets()) is None:
             self.log_info(f'Could not read the ticket count, so Part {part.number:g} Supply is left alone.', notify=True)

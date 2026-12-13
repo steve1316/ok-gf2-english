@@ -36,6 +36,7 @@ class FakeMap:
     clear_from_spot = Task.clear_from_spot
     clear_supply = Task.clear_supply
     clear_side_stages = Task.clear_side_stages
+    auto_is_live = Task.auto_is_live
     width, height = 1920, 1080
 
     def __init__(self, stages, start='KA-4', stuck=(), unmarked=(), unread=()):
