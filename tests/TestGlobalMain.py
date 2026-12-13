@@ -133,17 +133,19 @@ class TestGlobalMain(TaskTestCase):
         Both frames are the Iliad page with only Part 1 open. The release run pressed the locked card three times and gave up.
         """
         daily = importlib.import_module('src.global.GlobalDailyTask')
-        for name in ('event_parts_locked_part_right', 'event_parts_supply_100'):
-            self.set_image(f'tests/images/{name}.jpg')
-            entry = self.task.supply_entry()
-            self.assertIsNotNone(entry, name)
-            self.assertLess(entry.x, self.task.width / 2, f'{name} should open Part 1, got {entry.name!r} at {entry.x}')
-            self.assertFalse(daily.SUPPLY.search(entry.name), f'{name} should open a card, not press {entry.name!r} as the Supply button')
+        self.set_image('tests/images/event_parts_supply_100.jpg')
+        entry = self.task.supply_entry()
+        self.assertIsNotNone(entry)
+        self.assertLess(entry.x, self.task.width / 2, f'should open Part 1, got {entry.name!r} at {entry.x}')
+        self.assertFalse(daily.SUPPLY.search(entry.name), f'should open a card, not press {entry.name!r} as the Supply button')
+        # Part 1 has nothing cleared here, so there is nothing to open at all, and least of all the locked card.
+        self.set_image('tests/images/event_parts_locked_part_right.jpg')
+        self.assertIsNone(self.task.supply_entry())
 
     def test_a_split_read_of_a_locked_card_is_not_taken_for_the_supply_button(self):
         """OCR can break a card's line apart. A bare "Supply" on a page of part cards still belongs to its card, locked or not."""
         boxes = [
-            Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 0%'),
+            Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 40%'),
             Box(1705, 820, 132, 38, name='Not enabled'), Box(1666, 862, 170, 27, name='lliad - Part 1.5'),
             Box(1620, 891, 90, 34, name='Story 0%'), Box(1730, 891, 70, 34, name='Supply'),
             Box(1687, 939, 142, 40, name='Not enabled'), Box(1670, 979, 148, 28, name='Iliad-Part2'), Box(1717, 1002, 98, 41, name='Story0%'),
@@ -1169,7 +1171,7 @@ class TestSuppliesLink(unittest.TestCase):
             A list of `Box`.
         """
         title = f'Chiral Redundancy - Part {number}' if number else 'Chiral Redundancy'
-        boxes = [self.text(x, title), self.text(x, 'Supplies 0%')]
+        boxes = [self.text(x, title), self.text(x, 'Supplies 40%')]
         if locked:
             boxes.insert(0, self.text(x, 'Not enabled'))
         return boxes
@@ -1184,8 +1186,8 @@ class TestSuppliesLink(unittest.TestCase):
             A list of `Box`.
         """
         cards = {
-            '1': (Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 0%')),
-            '1.5': (Box(1705, 820, 132, 38, name='Not enabled'), Box(1666, 862, 170, 27, name='lliad - Part 1.5'), Box(1620, 891, 216, 34, name='Story 0% Supply 0%')),
+            '1': (Box(112, 967, 148, 28, name='Iliad -Part 1'), Box(112, 999, 216, 31, name='Story 0% Supply 40%')),
+            '1.5': (Box(1705, 820, 132, 38, name='Not enabled'), Box(1666, 862, 170, 27, name='lliad - Part 1.5'), Box(1620, 891, 216, 34, name='Story 0% Supply 40%')),
             '2': (Box(1687, 939, 142, 40, name='Not enabled'), Box(1670, 979, 148, 28, name='Iliad-Part2'), Box(1717, 1002, 98, 41, name='Story0%')),
         }
         return [box for part, card in cards.items() for box in card if part not in open_parts or box.name != 'Not enabled']
@@ -1230,6 +1232,11 @@ class TestSuppliesLink(unittest.TestCase):
         """The band is measured to exclude the mode entries up the sides of the page, but one leaking in must not cost the run."""
         picked = self.pick(self.card(self.LEFT_CARD, 1) + [self.text(1000, 'Not enabled')])
         self.assertEqual(self.LEFT_CARD, picked.x)
+
+    def test_a_part_with_nothing_cleared_is_passed_over(self):
+        """A `Supply 0%` card has no stage that offers Auto, so the part behind it is the one to run."""
+        later = [self.text(self.RIGHT_CARD, 'Chiral Redundancy - Part 2'), self.text(self.RIGHT_CARD, 'Supplies 0%')]
+        self.assertEqual(self.LEFT_CARD, self.pick(self.card(self.LEFT_CARD, 1) + later).x)
 
     def test_a_page_with_no_supplies_link_is_nothing_to_open(self):
         self.assertIsNone(self.pick([self.text(self.LEFT_CARD, 'Chiral Redundancy - Part 1'), self.text(self.LEFT_CARD, 'Story 100%')]))
