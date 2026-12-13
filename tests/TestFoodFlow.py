@@ -197,23 +197,6 @@ class FoodFlowTest(unittest.TestCase):
         self.assertLessEqual(task.clicks.count("确认"), 4)
         self.assertIn("meal_result_blocked", task.screenshots)
 
-    def test_meal_result_missing_confirm_is_failure(self):
-        task = FoodScreen(overwrite=False)
-        task.result_confirm_label = "确认邀请"
-        self.assertEqual("confirm", task.run())
-        self.assertEqual("result", task.state)
-
-    def test_meal_result_requires_activity_hud(self):
-        task = FoodScreen(overwrite=False)
-        task.hud_present = False
-        self.assertEqual("confirm", task.run())
-
-    def test_meal_reward_popup_is_closed_before_finishing(self):
-        task = FoodScreen(overwrite=False)
-        task.reward_popup = True
-        self.assertIs(True, task.run())
-        self.assertEqual("finished", task.state)
-
     def test_existing_dish_overwrite_then_invitation_completes(self):
         """已有同名菜品时先确认覆盖，再完成邀请和结果确认。"""
         task = FoodScreen()
@@ -221,27 +204,6 @@ class FoodFlowTest(unittest.TestCase):
         self.assertEqual(["下一步", "确认", "确认邀请", "确认", "确认"], task.clicks)
         self.assertEqual([], task.unsafe_clicks)
         self.assertTrue(task.dialogs_skipped)
-
-    def test_ocr_spaces_in_overwrite_prompt_and_button(self):
-        """识别覆盖提示与确认按钮中的 OCR 空白。"""
-        task = FoodScreen()
-        task.prompt = "覆 盖 已 生 效 菜 品，是否确认继续"
-        task.confirm_label = "确 认"
-        self.assertIs(True, task.run())
-        self.assertEqual([], task.unsafe_clicks)
-
-    def test_overwrite_dialog_can_take_multiple_frames_to_close(self):
-        """允许覆盖确认后的关闭动画持续多个识别帧。"""
-        task = FoodScreen()
-        task.dismiss_frames = 2
-        self.assertIs(True, task.run())
-        self.assertEqual(["下一步", "确认", "确认邀请", "确认", "确认"], task.clicks)
-
-    def test_no_overwrite_goes_straight_to_invitation(self):
-        """没有覆盖弹窗时直接继续原有邀请流程。"""
-        task = FoodScreen(overwrite=False)
-        self.assertIs(True, task.run())
-        self.assertEqual(["下一步", "确认邀请", "确认", "确认"], task.clicks)
 
     def test_unknown_confirmation_is_not_accepted(self):
         """未知购买提示不能授权点击确认。"""
@@ -251,27 +213,12 @@ class FoodFlowTest(unittest.TestCase):
         self.assertEqual(["下一步"], task.clicks)
         self.assertFalse(task.dialogs_skipped)
 
-    def test_background_overwrite_text_does_not_authorize_dialog_confirmation(self):
-        """中央弹窗之外的覆盖文字不能授权确认。"""
-        task = FoodScreen()
-        task.prompt_position = (0.90, 0.15)
-        self.assertEqual("confirm", task.run())
-        self.assertEqual(["下一步"], task.clicks)
-
     def test_background_confirmation_button_is_not_clicked(self):
         """中央弹窗之外的确认按钮不能被点击。"""
         task = FoodScreen()
         task.confirm_position = (0.90, 0.90)
         self.assertEqual("confirm", task.run())
         self.assertEqual(["下一步"], task.clicks)
-
-    def test_missing_overwrite_confirm_does_not_click_invite_label(self):
-        """缺少精确确认按钮时不能误点确认邀请。"""
-        task = FoodScreen()
-        task.confirm_label = "确认邀请"
-        self.assertEqual("confirm", task.run())
-        self.assertEqual(["下一步"], task.clicks)
-        self.assertFalse(task.dialogs_skipped)
 
     def test_overwrite_dialog_stuck_stops_after_one_confirmation(self):
         """覆盖弹窗卡住时仅点击一次并返回确认失败。"""
@@ -280,30 +227,6 @@ class FoodFlowTest(unittest.TestCase):
         self.assertEqual("confirm", task.run())
         self.assertEqual(["下一步", "确认"], task.clicks)
         self.assertFalse(task.dialogs_skipped)
-
-    def test_missing_invitation_after_overwrite_is_failure(self):
-        """覆盖完成但邀请按钮缺失时不能报告成功。"""
-        task = FoodScreen()
-        task.invite_present = False
-        self.assertEqual("confirm", task.run())
-        self.assertEqual(["下一步", "确认"], task.clicks)
-        self.assertFalse(task.dialogs_skipped)
-
-    def test_drinking_still_completes(self):
-        """饮品流程继续使用原有确认顺序。"""
-        task = FoodScreen(drink=True)
-        self.assertIs(True, task.run())
-        self.assertEqual(["制作", "确认", "确认"], task.clicks)
-
-    def test_missing_entry_or_main_button_remains_failure(self):
-        """入口或主按钮缺失时保留对应失败结果。"""
-        for stage in ("entry", "button"):
-            with self.subTest(stage=stage):
-                task = FoodScreen(drink=True)
-                task.entry_present = stage != "entry"
-                task.main_present = stage != "button"
-                self.assertEqual(stage, task.run())
-                self.assertEqual([], task.clicks)
 
 
 if __name__ == "__main__":

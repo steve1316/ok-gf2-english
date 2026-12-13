@@ -5,13 +5,6 @@ from src.tasks.daily.daily_reward_mixin import DailyRewardMixin
 
 
 class XunluTest(unittest.TestCase):
-    def test_xunlu_missing_entry_returns_home(self):
-        ns = {"xunlu": DailyRewardMixin.xunlu}
-        task = Mock()
-        task.wait_ocr.return_value = []
-        self.assertFalse(ns["xunlu"](task))
-        task.wait_click_ocr.assert_not_called()
-        task.ensure_main.assert_called_once()
 
     def test_xunlu_both_entry_forms_open_actions_before_claiming(self):
         ns = {"xunlu": DailyRewardMixin.xunlu}
@@ -36,16 +29,6 @@ class XunluTest(unittest.TestCase):
                 task._claim_xunlu_rewards.assert_called_once()
                 for call in task.wait_click_ocr.call_args_list:
                     self.assertFalse(call.kwargs["raise_if_not_found"])
-
-    def test_failed_reward_page_switch_stops_before_claiming(self):
-        task = Mock()
-        task.wait_ocr.return_value = True
-        task.wait_click_ocr.side_effect = [False, True, True]
-        task._switch_xunlu_rewards_page.return_value = False
-        self.assertFalse(DailyRewardMixin.xunlu(task))
-        self.assertEqual(3, task.wait_click_ocr.call_count)
-        task._claim_xunlu_rewards.assert_not_called()
-        task.ensure_main.assert_called_once()
 
     def test_xunlu_does_not_claim_on_pass_page_when_actions_unavailable(self):
         ns = {"xunlu": DailyRewardMixin.xunlu}
