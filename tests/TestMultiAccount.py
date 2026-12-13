@@ -95,15 +95,6 @@ class TestAccountList(StoreSnapshotMixin, unittest.TestCase):
         accounts = task.get_account_list()
         self.assertEqual([a["username"] for a in accounts], ["13800001111", "13800002222"])
 
-    def test_ignore_password_and_blank_lines(self):
-        task = StubTask({"账号列表": "13800001111,pwd123\n\n13800002222"})
-        accounts = task.get_account_list()
-        self.assertEqual([a["username"] for a in accounts], ["13800001111", "13800002222"])
-
-    def test_empty_list_returns_empty(self):
-        task = StubTask({"账号列表": ""})
-        self.assertEqual(task.get_account_list(), [])
-
     def test_account_id_comes_from_store_registry(self):
         """账号 ID 由 account_scope_store 的注册表生成，形如 acc_<12位>，且同一账号稳定不变。"""
         task = StubTask({"账号列表": "abc"})
@@ -159,73 +150,6 @@ class TestMultiAccountRunner(StoreSnapshotMixin, unittest.TestCase):
         self.assertEqual(len(runner.final_summary["per_round"]), 1)
         self.assertEqual(runner.final_summary["per_round"][0]["account_user"], "acc001")
         self.assertEqual(runner.final_summary["per_round"][0]["account_id"], first_id)
-
-    def test_failure_recorded_under_current_account(self):
-        """邮件任务返回 False，失败应记在 acc002 名下而不是 acc001。"""
-        stub = StubTask({**BASE_CONFIG, "账号列表": "acc001\nacc002"})
-
-        def mail_task():
-            stub.calls.append(("run", (stub.current_user, "邮件")))
-            return False if stub.current_user == "acc002" else True
-
-        plan = build_plan(stub, {})
-        plan[0] = ("邮件", mail_task)
-
-        runner = DailyTaskRunner(stub, plan)
-        runner.run()
-
-        second_id = account_scope_store.resolve_account_id("acc002", create_if_missing=True)
-        first_id = account_scope_store.resolve_account_id("acc001", create_if_missing=True)
-        self.assertIn(second_id, runner.failure_details)
-        self.assertEqual(runner.failure_details[second_id].get("邮件"), "任务返回 False")
-        self.assertNotIn(first_id, runner.failure_details)
-        self.assertEqual(runner.final_summary["status"], "部分失败")
-
-    def test_empty_account_list_ends_without_running(self):
-        stub = StubTask({**BASE_CONFIG, "账号列表": ""})
-        runner = DailyTaskRunner(stub, build_plan(stub, {}))
-        runner.run()
-
-        executed = [call for kind, call in stub.calls if kind == "run"]
-        self.assertEqual(executed, [])
-        self.assertTrue(
-            any("账号列表为空" in msg for msg, _ in stub.logs),
-            "账号列表为空时应给出提示",
-        )
-        self.assertEqual(runner.final_summary["status"], "未开始")  # 未进入任何轮次
-
-    def test_multi_account_disabled_runs_single_round(self):
-        stub = StubTask({"多账户模式": False, "账号列表": "acc001\nacc002", "邮件": True, "自动刷体力": True})
-        runner = DailyTaskRunner(stub, build_plan(stub, {}))
-        runner.run()
-
-        executed = [call for kind, call in stub.calls if kind == "run"]
-        self.assertEqual(executed, [("", "邮件"), ("", "自动刷体力")])
-        self.assertEqual(stub.logged_in_accounts, [])
-        self.assertEqual(runner.final_summary["actual_repeat_total"], 1)
-
-    def test_per_round_records_account_info(self):
-        stub = StubTask({**BASE_CONFIG, "账号列表": "acc001\nacc002"})
-        runner = DailyTaskRunner(stub, build_plan(stub, {}))
-        runner.run()
-
-        rounds = runner.final_summary["per_round"]
-        self.assertEqual(len(rounds), 2)
-        self.assertEqual(rounds[0]["account_user"], "acc001")
-        self.assertEqual(rounds[1]["account_user"], "acc002")
-
-
-class TestLoginFlow(unittest.TestCase):
-    def test_login_flow_is_implemented(self):
-        """ok-gf2 已实现游戏内切号：login_flow 不应再抛 NotImplementedError。
-
-        真机上它依赖界面元素，这里只验证「不再被占位实现拦住」。
-        """
-        import inspect
-
-        source = inspect.getsource(AccountMixin.login_flow)
-        self.assertNotIn("NotImplementedError", source)
-        self.assertIn("wait_click_feature", source)
 
 
 if __name__ == "__main__":

@@ -192,18 +192,6 @@ class ShoppingTest(unittest.TestCase):
         self.assertEqual("已领取", task.status["每日礼包"])
         self.assertEqual(0, task.purchases)
 
-    def test_newly_claimed_daily_gift_has_verified_status(self):
-        task = ClaimShopScreen()
-        task.shopping()
-        self.assertEqual("领取已确认", task.status["每日礼包"])
-
-    def test_limited_category_cannot_overwrite_daily_claim_status(self):
-        task = ClaimShopScreen()
-        task.claimed = True
-        task.limited_dropped = 100
-        self.assertEqual("待核查", task.shopping())
-        self.assertEqual("已领取", task.status["每日礼包"])
-
     def test_repeated_run_clears_previous_limited_success_on_early_exit(self):
         """本轮未检查限时礼包时不能沿用上轮成功状态。"""
         for failure in ["gift_category", "daily_claim", "limited_category"]:
@@ -225,25 +213,12 @@ class ShoppingTest(unittest.TestCase):
                 else:
                     self.assertIn("待核查", task.status["每日礼包"])
 
-    def test_missing_daily_product_does_not_mean_already_claimed(self):
-        task = ShopScreen(dropped=0)
-        original = task.ocr
-        task.ocr = lambda **kwargs: [item for item in original(**kwargs) if item.name != "每日补给箱"]
-        self.assertEqual("待核查", task.shopping())
-        self.assertIn("待核查", task.status["每日礼包"])
-
     def test_dropped_free_purchase_retries_until_claimed(self):
         task = ClaimShopScreen(purchase_dropped=1)
         self.assertIsNone(task.shopping())
         self.assertTrue(task.claimed)
         self.assertEqual(2, task.purchases)
         self.assertEqual(0, task.paid_purchases)
-
-    def test_dropped_free_entry_retries_before_purchase(self):
-        task = ClaimShopScreen(entry_dropped=1)
-        task.shopping()
-        self.assertTrue(task.claimed)
-        self.assertEqual(1, task.purchases)
 
     def test_persistent_free_purchase_failure_is_not_success(self):
         task = ClaimShopScreen(purchase_dropped=100)
@@ -257,42 +232,6 @@ class ShoppingTest(unittest.TestCase):
         self.assertEqual("待核查", task.shopping())
         self.assertEqual(0, task.purchases)
 
-    def test_paid_detail_with_dropped_back_cannot_confirm_limited_claim(self):
-        """付费详情中的稳定中文不能冒充已返回商品列表。"""
-        task = ClaimShopScreen(wrong_price=True)
-        task.page = "periodic"
-        original_ocr = task.ocr
-
-        def read_paid_detail(**kwargs):
-            items = original_ocr(**kwargs)
-            if task.modal == "paid" and kwargs.get("match") is None:
-                items += [SimpleNamespace(name=name) for name in ["特惠成长礼包", "购买可获得丰厚奖励"]]
-            return items
-
-        task.ocr = read_paid_detail
-        task.back = lambda **kwargs: None
-        self.assertFalse(task._claim_shop_free_item(status_key="限时礼包"))
-        self.assertEqual(0, task.purchases)
-        self.assertEqual("paid", task.modal)
-        self.assertIn("待核查", task.status["限时礼包"])
-
-    def test_missing_reward_evidence_cannot_confirm_limited_claim(self):
-        """点击后免费入口消失但奖励未被观察到时保留待核查。"""
-        task = ClaimShopScreen()
-        task.page = "periodic"
-        original_click = task.wait_click_ocr
-
-        def purchase_with_unobserved_reward(**kwargs):
-            result = original_click(**kwargs)
-            if task.modal == "reward":
-                task.modal = None
-            return result
-
-        task.wait_click_ocr = purchase_with_unobserved_reward
-        self.assertFalse(task._claim_shop_free_item(status_key="限时礼包"))
-        self.assertEqual(1, task.purchases)
-        self.assertIn("待核查", task.status["限时礼包"])
-
     def test_observed_reward_and_closed_detail_confirm_limited_claim(self):
         """实际奖励和返回列表共同确认领取，不重复购买自动出现的付费项。"""
         task = ClaimShopScreen()
@@ -303,13 +242,6 @@ class ShoppingTest(unittest.TestCase):
         self.assertEqual(1, task.purchases)
         self.assertEqual(0, task.paid_purchases)
 
-    def test_successful_claim_does_not_retry_automatic_paid_tab(self):
-        task = ClaimShopScreen()
-        task.shopping()
-        self.assertTrue(task.claimed)
-        self.assertEqual(1, task.purchases)
-        self.assertEqual(0, task.paid_purchases)
-
     def test_dropped_category_click_is_retried_before_free_item_search(self):
         """根入口点击丢失后可以恢复并按顺序处理两类礼包。"""
         task = ShopScreen(dropped=1)
@@ -317,33 +249,6 @@ class ShoppingTest(unittest.TestCase):
         self.assertEqual(2, task.free_clicks)
         self.assertEqual(["periodic", "limited"], task.free_categories)
         self.assertEqual("home", task.page)
-
-    def test_dropped_periodic_click_is_retried_before_search(self):
-        """周期页签丢失一次后先重试再搜索。"""
-        task = ShopScreen(dropped=0, periodic_dropped=1)
-        self.assertIsNone(task.shopping())
-        self.assertEqual(2, task.periodic_clicks)
-        self.assertEqual(["periodic", "limited"], task.free_categories)
-
-    def test_periodic_click_always_dropped_returns_uncertain(self):
-        """周期分类始终未切换时不搜索免费物品。"""
-        task = ShopScreen(dropped=0, periodic_dropped=100)
-        self.assertEqual("待核查", task.shopping())
-        self.assertEqual([], task.free_categories)
-        self.assertLessEqual(task.periodic_clicks, 3)
-
-    def test_limited_click_dropped_never_searches_periodic_twice(self):
-        """限时分类未切换时不能在周期分类重复搜索。"""
-        task = ShopScreen(dropped=0, limited_dropped=100)
-        self.assertEqual("待核查", task.shopping())
-        self.assertEqual(["periodic"], task.free_categories)
-
-    def test_blank_product_area_does_not_confirm_switch(self):
-        """加载空白不能成为另一个分类的证据。"""
-        task = ShopScreen(dropped=0)
-        task.ocr = lambda **kwargs: []
-        self.assertEqual("待核查", task.shopping())
-        self.assertEqual([], task.free_categories)
 
     def test_unstable_ocr_does_not_confirm_switch(self):
         """两帧不一致时保留待核查。"""

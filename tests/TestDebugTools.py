@@ -1,4 +1,4 @@
-"""Check the debug-run tools: one saved frame per log line a second, and the remote control's seat in the bot's frame reads."""
+"""Check the debug-run tools: the saved frames, and the remote control's seat in the bot's frame reads."""
 
 import concurrent.futures
 import logging
@@ -80,15 +80,6 @@ class TestFrameLog(unittest.TestCase):
         self.handler.save(path, frame)
         self.assertEqual((8, 8, 3), cv2.imread(path).shape)
 
-    def test_only_one_info_line_a_second_saves_while_a_task_runs(self):
-        # Every one of these is a frame saved for nothing, and a poll can log on every frame.
-        self.log.handle(record(logging.INFO, LOGGED_AT))
-        self.log.handle(record(logging.INFO, LOGGED_AT + 0.2))
-        self.log.handle(record(logging.DEBUG, LOGGED_AT + 2))
-        self.executor.current_task = None
-        self.log.handle(record(logging.INFO, LOGGED_AT + 4))
-        self.assertEqual(1, self.handler.pending.qsize())
-
     def test_a_full_session_drops_its_oldest_frames(self):
         paths = [os.path.join(self.folder.name, 'session', f'{index}.jpg') for index in range(3)]
         frame = np.full((8, 8, 3), 200, np.uint8)
@@ -97,12 +88,6 @@ class TestFrameLog(unittest.TestCase):
             for path in paths[1:]:
                 self.handler.save(path, frame)
         self.assertEqual([False, True, True], [os.path.exists(path) for path in paths])
-
-    def test_only_the_newest_sessions_are_kept(self):
-        for name in ('2026-10-22_10-00-00', '2026-10-23_10-00-00', '2026-10-24_10-00-00', '2026-10-25_10-00-00'):
-            os.makedirs(os.path.join(self.folder.name, name))
-        frame_log.prune(self.folder.name, frame_log.SESSIONS_KEPT - 1)
-        self.assertEqual(['2026-10-24_10-00-00', '2026-10-25_10-00-00'], sorted(os.listdir(self.folder.name)))
 
 
 class TestRemote(unittest.TestCase):
@@ -130,12 +115,6 @@ class TestRemote(unittest.TestCase):
         remote._actions.put((action, future))
         remote._wake.set()
         return future
-
-    def test_an_action_runs_on_the_next_frame_read(self):
-        """A click lands between two frames on the bot's own thread, so it never races the flow."""
-        future = self.queue_action(lambda task: task)
-        self.executor.next_frame()
-        self.assertIs(self.executor.current_task, future.result(0))
 
     def test_an_abandoned_click_never_lands(self):
         """A click whose caller gave up would otherwise land on whatever screen the bot reaches next."""

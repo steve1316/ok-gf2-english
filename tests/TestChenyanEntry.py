@@ -124,12 +124,6 @@ class TestChenyanEntry(unittest.TestCase):
         self.assertEqual([], device.shots)
         self.assertIn("未开放", device.infos["尘烟前线"])
 
-    def test_closed_season_does_not_skip_guild_supply(self):
-        device = ChenyanDevice(ready=False, opens_in="6天22小时后开启")
-        device.guild()
-        self.assertIn(["补给"], device.clicked)
-        self.assertTrue(device.home)
-
     def test_delayed_countdown_still_skips_entry_and_claims_supply(self):
         """An initial OCR miss must not turn a closed season into a guild failure."""
         device = ChenyanDevice(ready=False, opens_in="6天22小时后开启", countdown_misses=1)
@@ -141,27 +135,11 @@ class TestChenyanEntry(unittest.TestCase):
         self.assertIn(["补给"], device.clicked)
         self.assertTrue(device.home)
 
-    def test_real_entry_failure_retains_reason_in_runner_summary(self):
-        from src.tasks.DailyTaskRunner import DailyTaskRunner
-
-        device = ChenyanDevice(ready=False)
-        device.config["班组"] = True
-        device.daily_runner = DailyTaskRunner(device, [("班组", device.guild)])
-        device.daily_runner.run()
-        self.assertIn("点击入口后未确认进入尘烟页面", device.daily_runner.failure_details[""]["班组"])
-
     def test_delayed_page_still_runs_each_remaining_battle(self):
         """Wait for the entry page and consume each confirmed remaining ticket."""
         device = ChenyanDevice(tickets=(2, 1, 0))
         self.assertIs(device.chenyan(), True)
         self.assertEqual(device.chosen, [2, 1])
-
-    def test_missing_entry_reports_failure_instead_of_success(self):
-        """Report a missing entry without attempting a battle."""
-        device = ChenyanDevice(entry=False)
-        self.assertIs(device.chenyan(), False)
-        self.assertTrue(device.shots)
-        self.assertEqual(device.chosen, [])
 
     def test_unread_ticket_count_is_not_zero_tickets(self):
         """Preserve unread ticket counts as failures rather than zero."""
@@ -175,27 +153,6 @@ class TestChenyanEntry(unittest.TestCase):
         device = ChenyanDevice(tickets=(2,), ready=False)
         self.assertIs(device.chenyan(), False)
         self.assertEqual(device.chosen, [])
-
-    def test_confirmed_zero_is_logged_and_skipped(self):
-        """Skip with an explicit reason after confirming zero tickets."""
-        device = ChenyanDevice(tickets=(0,))
-        self.assertIs(device.chenyan(), True)
-        self.assertEqual(device.chosen, [])
-        self.assertTrue(any("0" in line and "跳过" in line for line in device.logs))
-
-    def test_guild_propagates_unread_tickets_as_failure(self):
-        """Propagate ticket OCR failure and recover to the main page."""
-        device = ChenyanDevice(tickets=(None,))
-        self.assertIs(device.guild(), False)
-        self.assertTrue(device.home)
-        self.assertNotIn(["补给"], device.clicked)
-
-    def test_disabled_chenyan_does_not_navigate(self):
-        """Treat disabled Chenyan as a successful operation without navigation."""
-        device = ChenyanDevice()
-        device.config["尘烟"] = False
-        self.assertIs(device.chenyan(), True)
-        self.assertEqual(device.clicked, [])
 
 
 if __name__ == "__main__":

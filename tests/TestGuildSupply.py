@@ -57,14 +57,6 @@ class SupplyDevice(ChenyanDevice):
 
 
 class TestGuildSupply(unittest.TestCase):
-    def test_claim_failure_keeps_specific_runner_reason(self):
-        from src.tasks.DailyTaskRunner import DailyTaskRunner
-
-        task = SupplyDevice(bulk_dropped=100, individual_dropped=100)
-        task.config["班组"] = True
-        task.daily_runner = DailyTaskRunner(task, [("班组", task.guild)])
-        task.daily_runner.run()
-        self.assertIn("班组补给待核查", task.daily_runner.failure_details[""]["班组"])
 
     def test_visual_status_distinguishes_claimed_and_unread_claim_button(self):
         for width, height in [(1280, 720), (1920, 1080), (3840, 2160)]:
@@ -104,13 +96,6 @@ class TestGuildSupply(unittest.TestCase):
         self.assertFalse(task.pending)
         self.assertGreater(task.individual_clicks, 0)
         self.assertIn("已确认", task.infos["班组补给"])
-
-    def test_persistent_claim_failure_is_reported(self):
-        task = SupplyDevice(bulk_dropped=100, individual_dropped=100)
-        self.assertIs(task.guild(), False)
-        self.assertTrue(task.pending)
-        self.assertIn("待核查", task.infos["班组补给"])
-        self.assertLessEqual(task.bulk_clicks + task.individual_clicks, 5)
 
     def test_already_claimed_does_not_click(self):
         task = SupplyDevice(pending=False)

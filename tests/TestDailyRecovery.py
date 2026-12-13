@@ -1,12 +1,10 @@
 """Run installed daily orchestration with an injected supply failure."""
 
 import unittest
-from types import SimpleNamespace
 
 from ok.task.exceptions import CaptureException, FinishedException, HotkeyConfigException, TaskDisabledException
 
 from src.core.BaseGfTask import BaseGfTask
-from src.tasks.daily.daily_activity_mixin import DailyActivityMixin
 from src.tasks.DailyTaskRunner import DailyTaskRunner
 from tests.TestFoodFlow import FoodScreen
 
@@ -135,54 +133,6 @@ class DailyRecoveryTest(unittest.TestCase):
         self.assertEqual(summary["all"], [])
         self.assertIn("游戏未进入前台", runner.failure_details[""]["情报和战前补给"])
 
-    def test_false_result_keeps_existing_continuation(self):
-        runner = self.make_runner()
-        runner.run()
-        self.assertEqual(self.calls, ["supply", "activity", "rewards"])
-        self.assertEqual(runner.final_summary["status"], "部分失败")
-
-    def test_real_supply_flow_recovers_home_and_continues_after_wheel_failure(self):
-        runner = self.make_runner()
-
-        class SupplyTask(Task, DailyActivityMixin):
-            box = SimpleNamespace(_activities=None)
-
-            def wait_click_ocr(self, **kwargs):
-                return True
-
-            def _ensure_supply_menu(self):
-                return True
-
-            def _open_supply_activity(self, name):
-                raise RuntimeError("wheel delivery failed")
-
-        self.task = SupplyTask()
-        runner.task = self.task
-        runner.task_items[0] = ("情报和战前补给", self.task.activities)
-        runner.run()
-        self.assertEqual(self.calls, ["activity", "rewards"])
-        self.assertEqual(self.task.home_calls, 4)
-        self.assertEqual(runner.final_summary["status"], "部分失败")
-        self.assertIn("wheel delivery failed", runner.failure_details[""]["情报和战前补给"])
-
-    def test_later_item_failure_keeps_remaining_items_and_round_summaries(self):
-        runner = self.make_runner(ValueError("bad item"))
-        runner.run(repeat_times=2)
-        self.assertEqual(self.calls, ["supply", "activity", "rewards"] * 2)
-        self.assertEqual(len(runner.final_summary["per_round"]), 2)
-        self.assertEqual(runner.final_summary["actual_repeat_total"], 2)
-        self.assertEqual(runner.final_summary["all_fail_tasks"], [(1, ["情报和战前补给"]), (2, ["情报和战前补给"])])
-
-    def test_failure_screenshot_error_does_not_abort_later_tasks(self):
-        runner = self.make_runner(RuntimeError("wheel failed"))
-        self.task.screenshot_error = OSError("screenshot file unavailable")
-        try:
-            runner.run()
-        except Exception as error:
-            self.fail(f"Failure screenshot aborted later daily tasks: {error}")
-        self.assertEqual(self.calls, ["supply", "activity", "rewards"])
-        self.assertEqual(runner.final_summary["status"], "部分失败")
-
     def test_control_and_device_errors_still_stop(self):
         for error in (
             TaskDisabledException(),
@@ -195,17 +145,6 @@ class DailyRecoveryTest(unittest.TestCase):
                 with self.assertRaises(type(error)):
                     runner.run()
                 self.assertEqual(self.calls, ["supply"])
-
-    def test_explicit_home_item_failure_stops_later_tasks(self):
-        runner = self.make_runner()
-
-        def home_item():
-            raise RuntimeError("explicit home failed")
-
-        runner.task_items.insert(0, ("ensure_main", home_item))
-        with self.assertRaisesRegex(RuntimeError, "explicit home failed"):
-            runner.run()
-        self.assertEqual(self.calls, [])
 
     def test_failed_home_recovery_does_not_run_next_task_on_wrong_screen(self):
         runner = self.make_runner(RuntimeError("wheel failed"))

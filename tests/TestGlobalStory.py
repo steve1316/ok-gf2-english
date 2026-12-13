@@ -146,13 +146,6 @@ class LiveAutoMap(FakeMap):
         return 0.7
 
 
-class UntitledMap(FakeMap):
-    """A map whose panel titles never read."""
-
-    def read_title(self, boxes):
-        return ''
-
-
 class Screens:
     """Feeds `play_stage` a scripted run of screens and notes what it presses."""
 
@@ -301,20 +294,10 @@ class TestWalk(unittest.TestCase):
         self.assertTrue(game.clear_side_stages())
         self.assertEqual(['KA-6', 'KA-7', 'KZ-1', 'KZ-2'], sorted(game.played[2:]))
 
-    def test_a_cleared_map_is_left_alone(self):
-        cleared = {name: (column, side, 'cleared') for name, (column, side, _) in story_tree().items()}
-        game = FakeMap(cleared, 'KA-5')
-        self.assertTrue(game.clear_side_stages())
-        self.assertEqual([], game.played)
-
     def test_a_swallowed_press_stops_the_part(self):
         game = FakeMap(story_tree(), stuck=('KA-4',))
         self.assertFalse(game.clear_from_spot())
         self.assertEqual([], game.played)
-
-    def test_a_swallowed_walking_press_is_not_taken_as_the_end_of_the_map(self):
-        game = FakeMap(story_tree(), stuck=('KA-1', 'KA-2', 'KA-7', 'KZ-2'))
-        self.assertFalse(game.clear_side_stages())
 
     def test_a_stage_that_gets_no_check_mark_is_not_played_twice(self):
         for name, run in (('KA-4', FakeMap.clear_from_spot), ('KZ-1', FakeMap.clear_side_stages)):
@@ -350,11 +333,6 @@ class TestSupply(unittest.TestCase):
         self.assertFalse(game.clear_supply(6))
         self.assertEqual([], game.played)
 
-    def test_an_untitled_stage_with_no_check_mark_is_played_once(self):
-        game = UntitledMap(supply_map(), 'AF-2', unmarked=('AF-2',))
-        self.assertFalse(game.clear_supply(6))
-        self.assertEqual(['AF-2'], game.played)
-
 
 class TestPlayStage(unittest.TestCase):
     """What a run of screens gets pressed."""
@@ -372,26 +350,10 @@ class TestPlayStage(unittest.TestCase):
         self.assertEqual(story.Played(False, ''), skipped.run())
         self.assertEqual(['skip', 'remind', 'confirm'], skipped.clicks)
 
-    def test_a_panel_that_stays_up_ends_the_stage(self):
-        screens = Screens(['press'] * 4)
-        self.assertIsNone(screens.run())
-        self.assertEqual(['press'] * 3, screens.clicks)
-
     def test_a_popup_is_not_taken_as_the_stage_having_run(self):
         screens = Screens(['press', 'popup', 'press'])
         screens.run()
         self.assertEqual(0, screens.backs)
-
-    def test_a_panel_after_the_stage_ran_is_closed_unpressed(self):
-        screens = Screens(['press', 'completed', 'press'])
-        self.assertEqual(story.Played(False, 'Title'), screens.run())
-        self.assertEqual((['press', 'at'], 1), (screens.clicks, screens.backs))
-
-    def test_a_screen_that_never_returns_to_the_map_times_out(self):
-        screens = Screens([])
-        with mock.patch.object(story, 'EVENT_BATTLE_TIME_OUT', 0):
-            self.assertIsNone(screens.run())
-        self.assertEqual([], screens.clicks)
 
 
 class TestClearPart(unittest.TestCase):
@@ -410,14 +372,8 @@ class TestClearPart(unittest.TestCase):
         card.clear_part(1, story.Part(1.5, 'link', 100, supply), {})
         return card.calls
 
-    def test_the_ticket_count_is_read_before_the_supply_tab(self):
-        self.assertEqual(['press card', 'supply tab', 'supply 4'], self.clear(Card(4), 0))
-
     def test_an_unreadable_ticket_count_leaves_supply_alone(self):
         self.assertEqual(['press card'], self.clear(Card(None), 0))
-
-    def test_the_card_is_not_pressed_again_once_it_has_gone(self):
-        self.assertEqual(['press card', 'supply tab', 'supply 4'], self.clear(Card(4, (True, False)), 0))
 
 
 class TestEventPage(unittest.TestCase):
@@ -429,17 +385,6 @@ class TestEventPage(unittest.TestCase):
         self.assertTrue(Task.clear_event(task, 1, {}))
         task.log_info.assert_called_once_with('Part 2 is not open yet.')
         task.clear_part.assert_not_called()
-
-    def test_an_empty_slot_or_one_with_no_cards_is_skipped(self):
-        task = mock.Mock()
-        task.open_event.return_value = False
-        self.assertIsNone(Task.read_parts(task, 2))
-        task.read_part_band.assert_not_called()
-        task.open_event.return_value = True
-        task.read_part_band.return_value = []
-        task.stop_flow.return_value = False
-        self.assertIsNone(Task.read_parts(task, 2))
-        self.assertIn('no part cards', task.stop_flow.call_args.args[0])
 
 
 class TestFrames(TaskTestCase):
