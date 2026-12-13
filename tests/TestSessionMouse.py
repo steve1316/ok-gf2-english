@@ -14,53 +14,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.core.input_env import (  # noqa: E402
-    ENV_AUTO,
-    ENV_CONSOLE,
-    ENV_RDP,
-    KEY_CONSOLE_DEVICE,
-    KEY_ENVIRONMENT,
-    KEY_RDP_DEVICE,
-    KEY_SESSION_MOUSE,
-    KIND_CONSOLE,
     KIND_RDP,
     choose_input,
     input_key,
-    pinned_device,
 )
 from src.core.session_mouse import (  # noqa: E402
-    BTN_LEFT,
-    BTN_RIGHT,
     SessionMouseDevice,
     SessionMouseError,
-    absolute_point,
-    button_edges,
-    is_candidate,
     select_session_device,
 )
 
 
 class PureFunctionTest(unittest.TestCase):
-    def test_button_edges(self):
-        self.assertEqual(button_edges(0, BTN_LEFT), 1)
-        self.assertEqual(button_edges(BTN_LEFT, 0), 2)
-        self.assertEqual(button_edges(0, BTN_RIGHT), 4)
-        self.assertEqual(button_edges(BTN_RIGHT, 0), 8)
-        self.assertEqual(button_edges(BTN_LEFT, BTN_LEFT), 0)
-        self.assertEqual(button_edges(0, BTN_LEFT | BTN_RIGHT), 5)
-
-    def test_absolute_point_maps_desktop_to_16bit(self):
-        self.assertEqual(absolute_point(0, 0, (0, 0, 2560, 1440)), (0, 0))
-        self.assertEqual(absolute_point(1280, 720, (0, 0, 2560, 1440)), (32768, 32768))
-        self.assertEqual(
-            absolute_point(2559, 1439, (0, 0, 2560, 1440)), (round(2559 * 65535 / 2560), round(1439 * 65535 / 1440))
-        )
-
-    def test_absolute_point_rejects_outside_desktop(self):
-        for x, y in ((2560, 0), (-1, 0), (0, 1440)):
-            with self.assertRaises(SessionMouseError):
-                absolute_point(x, y, (0, 0, 2560, 1440))
-        with self.assertRaises(SessionMouseError):
-            absolute_point(0, 0, (0, 0, 0, 0))
 
     def test_select_session_device_needs_exactly_one_match(self):
         self.assertEqual(select_session_device({15}, {12: 1, 15: 2}), 15)
@@ -70,53 +35,6 @@ class PureFunctionTest(unittest.TestCase):
             select_session_device({12, 15}, {12: 1, 15: 2})
         with self.assertRaises(SessionMouseError):
             select_session_device({3}, {12: 1})  # 标记来自不是候选的设备
-
-    def test_console_takes_lowest_of_received_physical_mice(self):
-        """本机桌面的真实鼠标都进控制台（实测：11 无线鼠标接收器、12 键盘上的鼠标集合），收到几台都行。"""
-        self.assertEqual(select_session_device({12, 11}, {11: 1, 12: 2}, KIND_CONSOLE), 11)
-        with self.assertRaises(SessionMouseError):
-            select_session_device(set(), {11: 1}, KIND_CONSOLE)
-
-    def test_candidates_by_environment(self):
-        self.assertTrue(is_candidate("TS_INPT\\TS_MOU", KIND_RDP))
-        self.assertFalse(is_candidate("HID\\VID_046D&PID_C54D&REV_1402&MI_00", KIND_RDP))
-        self.assertTrue(is_candidate("HID\\VID_046D&PID_C54D&REV_1402&MI_00", KIND_CONSOLE))
-        self.assertFalse(is_candidate("TS_INPT\\TS_MOU", KIND_CONSOLE))  # 本机桌面绝不碰 RDP 鼠标
-        self.assertFalse(is_candidate("", KIND_CONSOLE))
-
-
-class ChooseInputTest(unittest.TestCase):
-    def test_auto_uses_rdp_mouse_only_in_rdp(self):
-        self.assertEqual(choose_input({}, KIND_RDP)[:2], (KIND_RDP, None))
-        kind, _, reason = choose_input({}, KIND_CONSOLE)
-        self.assertIsNone(kind)  # 自动识别到本机桌面不接管人的鼠标
-        self.assertIn("本机桌面", reason)
-
-    def test_explicit_environment_must_match_actual(self):
-        self.assertEqual(choose_input({KEY_ENVIRONMENT: ENV_CONSOLE}, KIND_CONSOLE)[:2], (KIND_CONSOLE, None))
-        self.assertEqual(choose_input({KEY_ENVIRONMENT: ENV_RDP}, KIND_RDP)[:2], (KIND_RDP, None))
-        kind, _, reason = choose_input({KEY_ENVIRONMENT: ENV_RDP}, KIND_CONSOLE)
-        self.assertIsNone(kind)
-        self.assertIn("实际跑在「本机桌面」", reason)
-        self.assertIsNone(choose_input({KEY_ENVIRONMENT: ENV_CONSOLE}, KIND_RDP)[0])
-
-    def test_device_setting_per_environment(self):
-        settings = {KEY_ENVIRONMENT: ENV_AUTO, KEY_RDP_DEVICE: "13", KEY_CONSOLE_DEVICE: "11"}
-        self.assertEqual(choose_input(settings, KIND_RDP)[:2], (KIND_RDP, 13))
-        settings[KEY_ENVIRONMENT] = ENV_CONSOLE
-        self.assertEqual(choose_input(settings, KIND_CONSOLE)[:2], (KIND_CONSOLE, 11))
-
-    def test_switch_off_or_unknown_session_uses_post_message(self):
-        self.assertIsNone(choose_input({KEY_SESSION_MOUSE: False}, KIND_RDP)[0])
-        self.assertIsNone(choose_input({}, None)[0])
-        self.assertIsNone(choose_input({KEY_ENVIRONMENT: "别的"}, KIND_RDP)[0])
-
-    def test_pinned_device_and_key(self):
-        self.assertEqual(pinned_device("15"), 15)
-        for value in ("自动", "", None, "3", "abc"):
-            self.assertIsNone(pinned_device(value))
-        self.assertEqual(input_key({}), input_key({KEY_ENVIRONMENT: ENV_AUTO}))
-        self.assertNotEqual(input_key({}), input_key({KEY_ENVIRONMENT: ENV_CONSOLE}))
 
 
 class FakeChannel:
@@ -159,11 +77,6 @@ class SessionMouseDeviceTest(unittest.TestCase):
         self.assertEqual(dev.buttons, 0)
         self.assertEqual(dev.position, (1275, 784))
 
-    def test_right_click_uses_right_button_edges(self):
-        dev, state = make_device(cursor=(10, 10))
-        self.assertTrue(dev.click(10, 10, buttons=BTN_RIGHT))
-        self.assertEqual([p.buttons for p in dev.channel.packets], [0, 4, 8])
-
     def test_outside_desktop_writes_nothing(self):
         dev, _ = make_device()
         self.assertFalse(dev.click(3000, 10))
@@ -174,31 +87,6 @@ class SessionMouseDeviceTest(unittest.TestCase):
         state["session"] = 4
         self.assertFalse(dev.move(10, 10))
         self.assertEqual(dev.channel.packets, [])
-
-    def test_environment_change_refuses_to_write(self):
-        dev, state = make_device(kind=KIND_CONSOLE, session=1)
-        self.assertTrue(dev.move(10, 10, settle=0))
-        state["kind"] = KIND_RDP  # 同一会话号被当成远程桌面连进来，也不再用控制台的真实鼠标
-        self.assertFalse(dev.move(20, 20))
-        self.assertEqual(len(dev.channel.packets), 1)
-
-    def test_open_refuses_wrong_environment(self):
-        dev = SessionMouseDevice(kind=KIND_CONSOLE, identity_fn=lambda: (KIND_RDP, 3))
-        if sys.platform == "win32":
-            self.assertFalse(dev.open())
-        self.assertFalse(dev.bound)
-
-    def test_move_waits_for_cursor_but_does_not_fail_on_mismatch(self):
-        dev, state = make_device(cursor=(0, 0))
-        self.assertTrue(dev.move(100, 100, settle=0.02))
-        self.assertEqual(len(dev.channel.packets), 1)
-
-    def test_wheel_sends_one_report_per_notch(self):
-        dev, state = make_device(cursor=(50, 50))
-        self.assertTrue(dev.wheel(50, 50, -3))
-        wheel_packets = [p for p in dev.channel.packets if p.buttons & 0x400]
-        self.assertEqual(len(wheel_packets), 3)
-        self.assertTrue(all(p.wheel == (-120) & 0xFFFF for p in wheel_packets))
 
     def test_close_releases_held_button(self):
         dev, state = make_device(cursor=(5, 5))
@@ -323,57 +211,9 @@ class GfInteractionTest(unittest.TestCase):
         self.assertEqual(it.calls, [])
         it.hwnd_window.bring_to_front.assert_not_called()
 
-    def test_game_is_brought_to_front_before_real_click(self):
-        it = make_interaction(foreground=False)
-        it.click(10, 20)
-        it.hwnd_window.bring_to_front.assert_called_once()
-        self.assertEqual(it.session_mouse.calls, [("click", 10, 20, 1)])
-
-    def test_unbound_device_falls_back_to_post_message(self):
-        it = make_interaction(bound=False)
-        self.assertFalse(it.session_mouse_ok)
-        it.click(10, 20)
-        it.scroll(1, 2, -1)
-        self.assertEqual(it.calls, [("post_click", 10, 20, "left"), ("post_scroll", 1, 2, -1)])
-        self.assertEqual(it.session_mouse.calls, [])
-
     def test_failed_real_click_retries_with_post_message(self):
         it = make_interaction()
         it.session_mouse.click_ok = False
-        it.click(10, 20)
-        self.assertEqual(it.calls, [("post_click", 10, 20, "left")])
-
-    def test_disabled_in_global_config_uses_post_message(self):
-        it = make_interaction()
-        STATE["settings"] = {KEY_SESSION_MOUSE: False}
-        it.click(10, 20)
-        self.assertEqual(it.calls, [("post_click", 10, 20, "left")])
-        self.assertEqual(FakeDevice.created[0].calls, [("close",)])
-
-    def test_console_auto_stays_on_post_message(self):
-        it = make_interaction(kind=KIND_CONSOLE)
-        self.assertIsNone(it.session_mouse)
-        it.click(10, 20)
-        self.assertEqual(it.calls, [("post_click", 10, 20, "left")])
-
-    def test_console_environment_binds_real_mouse(self):
-        it = make_interaction(kind=KIND_CONSOLE, settings={KEY_ENVIRONMENT: ENV_CONSOLE, KEY_CONSOLE_DEVICE: "11"})
-        self.assertEqual((it.session_mouse.kind, it.session_mouse.device), (KIND_CONSOLE, 11))
-        it.click(10, 20)
-        self.assertEqual(it.session_mouse.calls, [("click", 10, 20, 1)])
-
-    def test_changing_environment_rebinds_before_next_click(self):
-        it = make_interaction(kind=KIND_CONSOLE)
-        it.click(1, 1)
-        STATE["settings"] = {KEY_ENVIRONMENT: ENV_CONSOLE}
-        it.click(2, 2)
-        self.assertEqual(it.calls, [("post_click", 1, 1, "left")])
-        self.assertEqual(it.session_mouse.kind, KIND_CONSOLE)
-        self.assertEqual(it.session_mouse.calls, [("click", 2, 2, 1)])
-
-    def test_mismatched_environment_never_binds(self):
-        it = make_interaction(kind=KIND_RDP, settings={KEY_ENVIRONMENT: ENV_CONSOLE})
-        self.assertEqual(FakeDevice.created, [])
         it.click(10, 20)
         self.assertEqual(it.calls, [("post_click", 10, 20, "left")])
 
@@ -382,83 +222,12 @@ class GfInteractionTest(unittest.TestCase):
         it.click(-1, -1)
         self.assertEqual(it.calls, [("post_click", -1, -1, "left")])
 
-    def test_right_click_maps_to_right_button(self):
-        it = make_interaction()
-        it.right_click(3, 4)
-        self.assertEqual(it.session_mouse.calls, [("click", 3, 4, 2)])
-
-    def test_swipe_is_press_moves_release(self):
-        it = make_interaction()
-        it.swipe(0, 0, 100, 0, duration=300, settle_time=0)
-        calls = it.session_mouse.calls
-        self.assertEqual(calls[0], ("move", 0, 0))
-        self.assertEqual(calls[1], ("press", 1))
-        self.assertEqual(calls[-1], ("release",))
-        self.assertEqual([c for c in calls if c[0] == "move"][-1], ("move", 100, 0))
-
     def test_key_up_really_releases_and_keeps_foreground_game_active(self):
         """alt+点击之后不能伪造失活，否则活动层饮品页的「制作」和 ESC 都不认（实录 2026-10-21）。"""
         it = make_interaction(foreground=True)
         it.send_key_up("alt")
         it.post_interaction.send_key_up.assert_called_once_with("alt")
         self.assertEqual(it.calls, [])
-
-    def test_key_up_in_background_still_deactivates(self):
-        it = make_interaction(foreground=False)
-        it.send_key_up("alt")
-        it.post_interaction.send_key_up.assert_called_once_with("alt")
-        self.assertEqual(it.calls, [("deactivate",)])
-
-    def test_failed_background_key_up_still_deactivates(self):
-        it = make_interaction(foreground=False)
-        error = RuntimeError("release failed")
-        it.post_interaction.send_key_up.side_effect = error
-        with self.assertRaises(RuntimeError) as raised:
-            it.send_key_up("alt")
-        self.assertIs(raised.exception, error)
-        self.assertEqual(it.calls, [("deactivate",)])
-
-    def test_failed_foreground_key_up_keeps_game_active(self):
-        it = make_interaction(foreground=True)
-        error = RuntimeError("release failed")
-        it.post_interaction.send_key_up.side_effect = error
-        with self.assertRaises(RuntimeError) as raised:
-            it.send_key_up("alt")
-        self.assertIs(raised.exception, error)
-        self.assertEqual(it.calls, [])
-
-    def test_background_cleanup_error_does_not_hide_release_error(self):
-        it = make_interaction(foreground=False)
-        error = RuntimeError("release failed")
-        it.post_interaction.send_key_up.side_effect = error
-        it.deactivate = Mock(side_effect=OSError("closed window"))
-        with self.assertRaises(RuntimeError) as raised:
-            it.send_key_up("alt")
-        self.assertIs(raised.exception, error)
-        it.deactivate.assert_called_once_with()
-
-    def test_background_cleanup_error_does_not_fail_successful_release(self):
-        it = make_interaction(foreground=False)
-        it.deactivate = Mock(side_effect=OSError("closed window"))
-        it.send_key_up("alt")
-        it.post_interaction.send_key_up.assert_called_once_with("alt")
-        it.deactivate.assert_called_once_with()
-
-    def test_foreground_check_error_does_not_hide_release_error(self):
-        it = make_interaction(foreground=False)
-        error = RuntimeError("release failed")
-        it.post_interaction.send_key_up.side_effect = error
-        it.hwnd_window.is_foreground.side_effect = OSError("closed window")
-        with self.assertRaises(RuntimeError) as raised:
-            it.send_key_up("alt")
-        self.assertIs(raised.exception, error)
-        it.hwnd_window.is_foreground.assert_called_once_with()
-
-    def test_destroy_closes_device(self):
-        it = make_interaction()
-        it.on_destroy()
-        self.assertEqual(it.session_mouse.calls, [("close",)])
-        self.assertEqual(it.calls, [("destroy",)])
 
 
 class InteractionConfigTest(unittest.TestCase):

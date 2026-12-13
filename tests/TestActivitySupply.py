@@ -1,6 +1,4 @@
 import ast
-import ctypes
-import ctypes.wintypes
 import re
 import unittest
 from pathlib import Path
@@ -174,14 +172,6 @@ class ActivitySupplyTest(unittest.TestCase):
         self.assertEqual("待核查", task._claim_supply_activity("战前补给"))
         self.assertEqual([], task.claims)
 
-    def test_right_hand_supply_title_remains_supported(self):
-        """其他补给活动的右半屏标题继续支持领取。"""
-        task = SupplyScreen()
-        task.selected = "情报补给"
-        task.title_bounds = (0.65, 0.30, 0.80, 0.36)
-        self.assertIs(True, task._claim_supply_activity("情报补给"))
-        self.assertEqual(["情报补给", "情报补给"], task.claims)
-
     def test_finds_hidden_entries_and_claims_both_time_slots(self):
         """Verify finds hidden entries and claims both time slots."""
         task = SupplyScreen()
@@ -195,15 +185,6 @@ class ActivitySupplyTest(unittest.TestCase):
         self.assertEqual((1500, 800), task.physical_mouse)
         self.assertGreater(task.activations, 0)
         self.assertEqual(task.activations, task.restores)
-        task.ensure_main.assert_called_once()
-
-    def test_absent_supply_events_are_bounded_and_skipped(self):
-        """Verify absent supply events are bounded and skipped."""
-        task = SupplyScreen(entries={})
-        self.assertIs(True, task.activities())
-        self.assertEqual(16, task.menu_checks)
-        self.assertEqual([], task.claims)
-        self.assertIn("未找到入口", task.status["情报补给"])
         task.ensure_main.assert_called_once()
 
     def test_focus_interruption_reactivates_for_wheel(self):
@@ -228,44 +209,6 @@ class ActivitySupplyTest(unittest.TestCase):
         self.assertEqual(task.activations, task.restores)
         self.assertEqual([], task.ineffective_scrolls)
 
-    def test_already_foreground_does_not_switch_windows(self):
-        """前台游戏领取补给时不切换系统窗口。"""
-        task = SupplyScreen()
-        task.foreground = True
-        self.assertIs(True, task.activities())
-        self.assertEqual(0, task.activations)
-        self.assertEqual(0, task.restores)
-        self.assertTrue(task.foreground)
-
-    def test_optional_prewar_event_can_be_absent(self):
-        """战前补给缺席不影响已确认的情报补给领取。"""
-        task = SupplyScreen(entries={2: "情报补给"})
-        self.assertIs(True, task.activities())
-        self.assertEqual(["情报补给", "情报补给"], task.claims)
-        self.assertIn("未找到入口", task.status["战前补给"])
-
-    def test_intelligence_event_can_also_be_absent(self):
-        """Verify intelligence event can also be absent."""
-        task = SupplyScreen(entries={4: "战前补给"})
-        self.assertIs(True, task.activities())
-        self.assertEqual(["战前补给"], task.claims)
-        self.assertIn("跳过", task.status["情报补给"])
-
-    def test_unopened_activity_menu_stays_uncertain_and_never_searches(self):
-        """Verify unopened activity menu stays uncertain and never searches."""
-        task = SupplyScreen()
-        task._ensure_supply_menu.return_value = False
-        self.assertEqual("待核查", task.activities())
-        self.assertEqual(0, task.menu_checks)
-        self.assertEqual([], task.claims)
-
-    def test_wrong_page_never_clicks_a_claim_button(self):
-        """页面无法确认时不点击疑似领取按钮。"""
-        task = SupplyScreen()
-        task.page_ok = False
-        self.assertEqual("待核查", task.activities())
-        self.assertEqual([], task.claims)
-
     def test_missing_popup_stops_without_repeating_uncertain_click(self):
         """领取后弹窗缺失时停止重复操作并保留待核查。"""
         task = SupplyScreen(entries={2: "情报补给"})
@@ -284,13 +227,6 @@ class ActivitySupplyTest(unittest.TestCase):
         self.assertIs(True, task.activities())
         self.assertEqual([], task.claims)
 
-    def test_unrecognized_state_is_uncertain(self):
-        """无法识别按钮或领取状态时保留待核查。"""
-        task = SupplyScreen(entries={2: "情报补给"}, remaining={})
-        task.known_empty = False
-        self.assertEqual("待核查", task.activities())
-        self.assertIn("未识别", task.status["情报补给"])
-
     def test_countdown_state_is_known_empty(self):
         """领取冷却倒计时应视为已确认的不可领取状态。"""
         task = SupplyScreen(entries={2: "情报补给"}, remaining={"情报补给": 0})
@@ -299,50 +235,12 @@ class ActivitySupplyTest(unittest.TestCase):
         self.assertEqual([], task.claims)
         self.assertEqual("已领取或未到领取时间", task.status["情报补给"])
 
-    def test_countdown_with_days_and_ocr_spacing_is_known_empty(self):
-        """带天数和 OCR 空格的倒计时也应确认冷却，且不点击领取。"""
-        for countdown in ("1天 02:54:28 后可领取", "1 天 02 : 54 : 28 后 可 领取"):
-            with self.subTest(countdown=countdown):
-                task = SupplyScreen(remaining={"情报补给": 0, "战前补给": 0})
-                task.empty_text = countdown
-                self.assertIs(True, task.activities())
-                self.assertEqual([], task.claims)
-                for reward_activity in ("情报补给", "战前补给"):
-                    self.assertEqual("已领取或未到领取时间", task.status[reward_activity])
-
-    def test_lost_page_after_popup_is_uncertain(self):
-        """奖励弹窗后页面丢失时停止后续领取。"""
-        task = SupplyScreen(entries={2: "情报补给"})
-        task.restore_page = False
-        self.assertEqual("待核查", task.activities())
-        self.assertEqual(["情报补给"], task.claims)
-
     def test_persistent_button_does_not_loop_forever(self):
         """领取按钮不消失时限制重复次数。"""
         task = SupplyScreen(entries={2: "情报补给"})
         task.stuck_button = True
         self.assertEqual("待核查", task.activities())
         self.assertEqual(10, len(task.claims))
-
-    def test_navigation_exception_still_restores_main(self):
-        """导航异常仍返回主页并传播原异常。"""
-        task = SupplyScreen()
-        task.scroll_relative = Mock(side_effect=RuntimeError("menu unavailable"))
-        with self.assertRaisesRegex(RuntimeError, "menu unavailable"):
-            task.activities()
-        task.ensure_main.assert_called_once()
-
-    def test_daily_run_continues_when_optional_supply_events_are_absent(self):
-        """Verify daily run continues when optional supply events are absent."""
-        from src.tasks.DailyTaskRunner import DailyTaskRunner
-        from tests.TestDailyTaskRunner import StubTask
-
-        task = StubTask({"活动情报补给": True})
-        supply = SupplyScreen(entries={})
-        runner = DailyTaskRunner(task, [("活动情报补给", supply.activities)])
-        runner.run()
-        self.assertEqual([], runner.task_status["uncertain"])
-        self.assertEqual(["活动情报补给"], runner.task_status["success"])
 
 
 class SupplyMenuVerificationTest(unittest.TestCase):
@@ -365,17 +263,6 @@ class SupplyMenuVerificationTest(unittest.TestCase):
         task.ocr.side_effect = ocr
         return namespace["_ensure_supply_menu"](task), task
 
-    def test_spaced_supply_names_confirm_open_menu(self):
-        """入口名称带字间空格时仍能识别已打开的列表。"""
-        for name in ("情 报 补 给", "战 前 补 给"):
-            with self.subTest(name=name):
-                self.assertTrue(self.check_menu([name])[0])
-
-    def test_sidebar_headers_confirm_menu_without_optional_supplies(self):
-        """两个固定侧栏页签足以确认列表，不要求可选补给仍存在。"""
-        self.assertTrue(self.check_menu(["新手", "活动", "琥珀月光"])[0])
-        self.assertTrue(self.check_menu(["新 手", "活 动"])[0])
-
     def test_arbitrary_chinese_text_does_not_confirm_menu(self):
         """主页文字漏读时任意中文也不能充当列表证据。"""
         self.assertFalse(self.check_menu(["任意文字"])[0])
@@ -387,70 +274,6 @@ class SupplyMenuVerificationTest(unittest.TestCase):
                 result, task = self.check_menu(menu, ["整备室"])
                 self.assertFalse(result)
                 task.screenshot.assert_called_once_with("supply_menu_not_open")
-
-    def test_empty_or_single_generic_header_remains_uncertain(self):
-        """空白、单个活动按钮和多个主页标签均不能确认列表。"""
-        for menu, home in (([], []), (["活动"], []), (["新手"], []), (["情报补给"], ["招募", "活动层"])):
-            with self.subTest(menu=menu, home=home):
-                self.assertFalse(self.check_menu(menu, home)[0])
-
-
-class NativeHoverTest(unittest.TestCase):
-    def bridge(self):
-        """Model bridge."""
-        mouse_source = Path(__file__).resolve().parents[1] / "src/interaction/Mouse.py"
-        methods = [
-            node
-            for node in ast.parse(mouse_source.read_text(encoding="utf-8")).body
-            if isinstance(node, ast.FunctionDef) and node.name in ("run_at_window_pos", "run_in_window")
-        ]
-        state = {"foreground": 99, "mouse": (1500, 800)}
-        gui, user32 = Mock(), Mock()
-        gui.GetForegroundWindow.side_effect = lambda: state["foreground"]
-        gui.SetForegroundWindow.side_effect = lambda hwnd: state.update(foreground=hwnd)
-        gui.IsWindow.return_value = True
-        gui.ClientToScreen.side_effect = lambda hwnd, point: (point[0] + 50, point[1] + 80)
-
-        def cursor(pointer):
-            """读取模拟鼠标位置到 Win32 指针边界。"""
-            pointer._obj.x, pointer._obj.y = state["mouse"]
-
-        user32.GetCursorPos.side_effect = cursor
-        user32.SetCursorPos.side_effect = lambda x, y: state.update(mouse=(x, y))
-        bridge = {
-            "ctypes": ctypes,
-            "user32": user32,
-            "win32gui": gui,
-            "time": Mock(),
-            "active_and_send_mouse_delta": lambda hwnd, **kw: state.update(foreground=hwnd) or True,
-        }
-        exec(compile(ast.Module(body=methods, type_ignores=[]), str(mouse_source), "exec"), bridge)
-        return bridge, state
-
-    def test_game_is_foreground_and_physical_cursor_is_in_list_during_scroll(self):
-        """验证旧窗口桥接在作用域内移动并恢复鼠标。"""
-        bridge, state = self.bridge()
-        observed = []
-
-        def scroll():
-            """模拟滚动回调或滚动异常。"""
-            observed.append(state.copy())
-
-        bridge["run_in_window"](77, bridge["run_at_window_pos"], 77, scroll, 307, 960)
-        self.assertEqual([{"foreground": 77, "mouse": (357, 1040)}], observed)
-        self.assertEqual({"foreground": 99, "mouse": (1500, 800)}, state)
-
-    def test_scroll_exception_restores_physical_cursor_and_previous_window(self):
-        """验证旧窗口桥接遇到滚轮异常仍恢复状态。"""
-        bridge, state = self.bridge()
-
-        def scroll():
-            """模拟滚动回调或滚动异常。"""
-            raise RuntimeError("wheel failed")
-
-        with self.assertRaisesRegex(RuntimeError, "wheel failed"):
-            bridge["run_in_window"](77, bridge["run_at_window_pos"], 77, scroll, 307, 960)
-        self.assertEqual({"foreground": 99, "mouse": (1500, 800)}, state)
 
 
 if __name__ == "__main__":

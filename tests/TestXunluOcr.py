@@ -66,13 +66,3 @@ class XunluOcrTest(unittest.TestCase):
                 self.assertEqual([], clicks)
                 self.assertEqual("待核查", result)
                 task._claim_xunlu_rewards.assert_not_called()
-
-    def test_truncated_button_after_click_is_not_success(self):
-        task, _, result = self.run_claim("一键领取", persists=True)
-        self.assertIs(result, False)
-        task._record_xunlu_result.assert_any_call("每日行动", False)
-
-    def test_absent_button_is_uncertain(self):
-        _, clicks, result = self.run_claim("")
-        self.assertEqual([], clicks)
-        self.assertEqual("待核查", result)

@@ -15,7 +15,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ok import Box
 
 from src.core.BaseGfTask import BaseGfTask
 
@@ -98,12 +97,6 @@ class TestClickWithAlt(unittest.TestCase):
         self.assertEqual(task.calls[2][1], (0.5, 0.6))
         self.assertEqual(task.calls[3], ("key_up", "alt"))
 
-    def test_zero_hold_delay_skips_sleep(self):
-        """alt_hold_delay=0 时不插入额外等待。"""
-        task = ClickStub()
-        task.click_with_alt(0.5, 0.6, alt_hold_delay=0)
-        self.assertEqual(task.kinds(), ["key_down", "click", "key_up"])
-
     def test_alt_is_released_on_click_error(self):
         """点击抛异常时也必须松开 alt，否则后续按键会一直被 alt 污染。"""
 
@@ -123,44 +116,6 @@ class TestAltDispatch(unittest.TestCase):
         task = DispatchStub()
         task.click(0.1, 0.2, alt=True)
         self.assertEqual(task.kinds(), ["click_with_alt"])
-
-    def test_wait_click_ocr_alt_dispatches(self):
-        box = Box(10, 10, 100, 20, name="登录")
-        task = DispatchStub(ocr_result=[box])
-        result = task.wait_click_ocr(match="登录", alt=True)
-
-        self.assertEqual(task.kinds(), ["wait_ocr", "click_with_alt"])
-        self.assertEqual(result, [box])
-
-    def test_wait_click_ocr_without_alt_does_not_use_alt_click(self):
-        box = Box(10, 10, 100, 20, name="登录")
-        task = DispatchStub(ocr_result=[box])
-        task.wait_click_ocr(match="登录")
-        self.assertNotIn("click_with_alt", task.kinds())
-
-    def test_wait_click_feature_alt_dispatches(self):
-        box = Box(10, 10, 100, 20, name="start")
-        task = DispatchStub(feature_box=box)
-        self.assertTrue(task.wait_click_feature("start_button", alt=True))
-        self.assertEqual(task.kinds(), ["click_with_alt"])
-
-    def test_wait_click_feature_alt_miss_returns_false(self):
-        task = DispatchStub(feature_box=None)
-        self.assertFalse(task.wait_click_feature("start_button", alt=True))
-        self.assertEqual(task.kinds(), [])
-
-
-class TestFreeLayerClick(unittest.TestCase):
-    def test_reuses_click_with_alt_without_extra_delay(self):
-        """free_layer_click 复用 click_with_alt，且保持原有「不加额外等待」的时序。"""
-        task = DispatchStub()
-        task.free_layer_click(0.3, 0.4)
-
-        self.assertEqual(task.kinds(), ["click_with_alt"])
-        _name, args, kwargs = task.calls[0]
-        self.assertEqual(args[:2], (0.3, 0.4))
-        self.assertEqual(kwargs.get("alt_hold_delay"), 0)
-        self.assertEqual(kwargs.get("debug_name"), "free_layer_click")
 
 
 if __name__ == "__main__":

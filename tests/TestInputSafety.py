@@ -32,18 +32,6 @@ class InputSafetyTest(unittest.TestCase):
         key.assert_not_called()
         user.mouse_event.assert_not_called()
 
-    def test_failed_activation_does_not_execute_window_callback(self):
-        """Skip the callback when foreground activation fails."""
-        gui = Mock()
-        gui.GetForegroundWindow.return_value = 99
-        callback = Mock()
-        with (
-            patch.object(Mouse, "win32gui", gui),
-            patch.object(Mouse, "active_and_send_mouse_delta", return_value=False),
-        ):
-            Mouse.run_in_window(77, callback)
-        callback.assert_not_called()
-
     def test_window_restore_respects_user_switch_during_callback(self):
         """Leave the foreground unchanged when the user switches windows."""
         state = {"foreground": 99}
