@@ -421,6 +421,9 @@ class TestFrames(TaskTestCase):
         cleared, unlocked, locked = (True, False), (False, False), (False, True)
         self.assertEqual([cleared, unlocked, unlocked, locked, locked, locked], states)
         self.assertEqual('KA-1-5', self.task.stage_on_spot().name)
+        # As OCR once read a cleared stage's label: early and cut short, so the mark sat between the two places looked at.
+        self.set_image('tests/images/story_tree_tick_cut.jpg')
+        self.assertTrue(self.task.is_cleared(Box(614, 512, 108, 28, name='AA-1-')))
 
     def test_the_part_cards_are_read(self):
         for name, parts, locked in (('story_event_parts', [(1.0, 23, 100), (1.5, 1, 0)], [2.0]),

@@ -56,7 +56,7 @@ EDGE_MARGIN = 0.03
 STAGE_ROW = 0.05
 # The check mark of a cleared stage: its top and bottom from the label's vertical centre, its width, and where it starts from the label's left and right
 # edges. The right edge holds for a longer code such as `KA-1-10`, where the mark sat 4 to 7 pixels right of every whole label. The left one still serves a
-# label that OCR cut short.
+# label that OCR cut short. Everything between is looked at too: a box both early (by 30 pixels) and cut short read 0.02 at the edges, 0.22 between.
 CHECK_ROWS = (-0.043, -0.013)
 CHECK_WIDTH = 0.016
 CHECK_FROM_LEFT = 0.047
@@ -318,8 +318,10 @@ class GlobalStoryTask(_SingleDailyFlow):
         top, bottom = CHECK_ROWS
         y = int(label.y + label.height / 2 + self.height * top)
         width, height = int(self.width * CHECK_WIDTH), int(self.height * (bottom - top))
-        starts = (label.x + self.width * CHECK_FROM_LEFT, label.x + label.width + self.width * CHECK_FROM_RIGHT)
-        return any(self.calculate_color_percentage(CHECK_COLOUR, Box(int(x), y, width, height)) >= CHECK_MIN for x in starts)
+        low, high = sorted((label.x + self.width * CHECK_FROM_LEFT, label.x + label.width + self.width * CHECK_FROM_RIGHT))
+        # Half a window apart, so a mark between two windows still fills enough of one.
+        starts = range(int(low), int(high) + width, width // 2)
+        return any(self.calculate_color_percentage(CHECK_COLOUR, Box(x, y, width, height)) >= CHECK_MIN for x in starts)
 
     def is_locked(self, label):
         """Whether a stage cannot be opened yet.
