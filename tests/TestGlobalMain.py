@@ -127,6 +127,15 @@ class TestGlobalMain(TaskTestCase):
         self.assertIsNotNone(stage)
         self.assertGreater(stage.x, 1200, f'expected KF-1-5, the rightmost stage, got {stage.name!r} at {stage.x}')
 
+    def test_the_third_banner_is_clicked_where_a_scrolled_list_puts_it(self):
+        """The list sat 48 pixels up and the fixed spot for slot 3 fell in the gap under Iliad."""
+        self.set_image('tests/images/home_banners_scrolled.jpg')
+        clicks = []
+        with mock.patch.object(self.task, 'click_relative', lambda x, y: clicks.append(y * self.task.height)), \
+                mock.patch.object(self.task, 'wait_page', return_value=True):
+            self.task.open_event(3)
+        self.assertAlmostEqual(292, clicks[0], delta=8)
+
     def test_a_locked_part_card_is_not_taken_for_the_supply_button(self):
         """Iliad's locked Part 1.5 card reads "Story 0% Supply 0%" right where older events kept a bare Supply button.
 
@@ -274,7 +283,7 @@ class TestGlobalMain(TaskTestCase):
         """Shortcuts and scheduled tasks run a task by its `-t N` position, so grouping and hiding must leave the order alone."""
         names = list(self.built_tasks())
         self.assertEqual(['DiagnosisTask', 'GlobalDailyTask', 'GlobalWeeklyTask', 'RunGoHome', 'RunStartLoop', 'RunShop', 'RunEventSupply',
-                          'RunBoundaryPush', 'RunPeakValue', 'RunCrewDeck', 'RunWishlist', 'RunBossFight'], names[names.index('DiagnosisTask'):])
+                          'RunBoundaryPush', 'RunPeakValue', 'RunCrewDeck', 'RunWishlist', 'RunBossFight', 'GlobalStoryTask'], names[names.index('DiagnosisTask'):])
 
     def test_single_flow_tasks_sit_on_the_flow_checks_page_named_after_their_toggle(self):
         """Named as the Daily and Weekly settings name the same flow, so one flow never goes by two names."""
@@ -322,7 +331,7 @@ class TestGlobalMain(TaskTestCase):
             with self.subTest(saved):
                 page = self.tasks_page(saved)
                 self.assertEqual(f'group:{region.GLOBAL_CHECKS_GROUP}', page.current_filter())
-                self.assertEqual(['Global Daily', 'Global Weekly'], [row.task.name for row in page.onetime_section.rows if not row.isHidden()])
+                self.assertEqual(['Global Daily', 'Global Weekly', 'Clear Event Story'], [row.task.name for row in page.onetime_section.rows if not row.isHidden()])
                 self.assertEqual('Global Daily', page.selected_task.name)
 
     def test_tasks_page_lists_global_checks_before_flow_checks(self):
@@ -345,7 +354,7 @@ class TestGlobalMain(TaskTestCase):
                 with self.subTest(name):
                     self.assertIsInstance(task.icon, QIcon)
                     drawn[bytes(task.icon.pixmap(QSize(32, 32)).toImage().constBits())] = name
-        self.assertEqual(11, len(drawn), f'two tasks share an icon: {drawn.values()}')
+        self.assertEqual(12, len(drawn), f'two tasks share an icon: {drawn.values()}')
 
     def test_task_icons_draw_their_key_colour_and_the_themes_ink_in_both_themes(self):
         """The whole reason for the custom engine: the framework's own tint would flatten these to one colour."""
@@ -364,7 +373,7 @@ class TestGlobalMain(TaskTestCase):
         """Qt's SVG Tiny renderer drops CSS, filters and text without complaint, so they would only show up as a blank row."""
         task_icons = importlib.import_module('src.task_icons')
         shipped = sorted(task_icons.ICON_DIR.glob('*.svg'))
-        self.assertEqual(14, len(shipped))
+        self.assertEqual(15, len(shipped))
         for path in shipped:
             with self.subTest(path.name):
                 markup = path.read_text(encoding='ascii')
@@ -393,10 +402,10 @@ class TestGlobalMain(TaskTestCase):
                     link = dialog.message_label.palette().color(QPalette.ColorRole.Link)
                     self.assertGreaterEqual(contrast_ratio(link, theme.color('surface')), 4.5, link.name())
 
-    def test_global_checks_holds_only_global_daily_and_weekly(self):
+    def test_global_checks_holds_the_composed_runs_and_the_event_story(self):
         region = importlib.import_module('src.region')
         grouped = [name for name, task in self.built_tasks().items() if task.group_name == region.GLOBAL_CHECKS_GROUP]
-        self.assertEqual(['GlobalDailyTask', 'GlobalWeeklyTask'], grouped)
+        self.assertEqual(['GlobalDailyTask', 'GlobalWeeklyTask', 'GlobalStoryTask'], grouped)
 
     def test_global_daily_offers_the_first_run_checklist(self):
         self.assertIn('docs/en/global-tasks.md', self.task.instructions)
@@ -1142,6 +1151,30 @@ class TestBannerPosition(unittest.TestCase):
                 self.assertLess(daily.banner_position(slot)[1], 1.0, f'slot {slot} would be clicked off the bottom of the frame')
 
 
+class TestBannerShift(unittest.TestCase):
+    """The banner list can sit scrolled, and every slot has to move with it."""
+
+    HEIGHT = 1080
+
+    def shift(self, *lines):
+        """The offset read from title lines given as (top, height) pairs in pixels."""
+        daily = importlib.import_module('src.global.GlobalDailyTask')
+        return daily.banner_shift([Box(48, top, 90, height, name='title') for top, height in lines], self.HEIGHT)
+
+    def test_an_unscrolled_title_moves_nothing(self):
+        self.assertAlmostEqual(0, self.shift((156, 26)), delta=0.004)
+
+    def test_a_scrolled_two_line_title_is_read_as_one(self):
+        """Read off the live home screen: `Anniversary` over `Perks`, with the next banner's title well below."""
+        self.assertAlmostEqual(-0.046, self.shift((103, 14), (123, 14), (165, 19)), delta=0.004)
+
+    def test_the_serial_number_above_the_list_is_not_a_title(self):
+        self.assertAlmostEqual(0, self.shift((86, 8), (156, 26)), delta=0.004)
+
+    def test_no_title_read_leaves_the_measured_positions(self):
+        self.assertEqual(0, self.shift())
+
+
 class TestSuppliesLink(unittest.TestCase):
     """Newer events have no Supply button of their own - each part carries its own Supplies link, and the parts that have not opened yet must be left alone.
 
@@ -1250,6 +1283,7 @@ class _EventPage:
     """
 
     open_supply_map = GlobalDailyTask.open_supply_map
+    press_supply_tab = GlobalDailyTask.press_supply_tab
     press_until = BaseGlobalTask.press_until
     wait_page = BaseGlobalTask.wait_page
     # Referenced by `open_supply_map` as the thing to wait on. The stubbed `wait_until` below never calls it.
