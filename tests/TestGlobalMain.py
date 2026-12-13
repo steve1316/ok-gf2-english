@@ -16,8 +16,8 @@ import pywintypes
 from unittest import mock
 
 from ok import Box, find_boxes_by_name, relative_box
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QHeaderView, QTableWidget, QTableWidgetItem, QWidget
 from ok.task.task import OCR, BaseTask, ExecutorOperation
 from ok.ui.qt.common.config import Language
@@ -2408,7 +2408,7 @@ class _Detail:
 
 
 class TestInfoTable(unittest.TestCase):
-    """The flow rows carry a sentence or three, and the framework fixes every row at one height and titles columns that need no title."""
+    """The flow rows carry a sentence or three, and the framework fixes every row at one height."""
 
     @classmethod
     def setUpClass(cls):
@@ -2487,27 +2487,6 @@ class TestFlowIsolation(unittest.TestCase):
             self.assertEqual(['One'], task.ran)
 
 
-class _Stopping:
-    """A stand-in for the task, recording how a flow's early exit left the screen."""
-
-    stop_flow = BaseGlobalTask.stop_flow
-
-    def __init__(self):
-        self.logged = []
-        self.dumped = []
-        self.parked = False
-        self.went_home = 0
-
-    def log_info(self, message, notify=False):
-        self.logged.append(message)
-
-    def dump_screen(self, label):
-        self.dumped.append(label)
-
-    def go_home(self):
-        self.went_home += 1
-
-
 class TestStopFlow(unittest.TestCase):
     """The two endings a flow has short of finishing - something was not found, and there was nothing to do - want the same three steps.
 
@@ -2515,16 +2494,16 @@ class TestStopFlow(unittest.TestCase):
     """
 
     def test_it_says_why_and_goes_home(self):
-        stopping = _Stopping()
+        stopping = _Flows()
         self.assertFalse(stopping.stop_flow('Nothing to collect.'))
         self.assertEqual(['Nothing to collect.'], stopping.logged)
-        self.assertEqual(1, stopping.went_home)
+        self.assertEqual(1, stopping.recovered)
 
     def test_a_parked_exit_leaves_the_screen_where_it_is(self):
         """Only safe where every flow behind it can start from that screen, which is why it is asked for rather than assumed."""
-        stopping = _Stopping()
+        stopping = _Flows()
         self.assertFalse(stopping.stop_flow('Nothing to collect.', home=False))
-        self.assertEqual(0, stopping.went_home)
+        self.assertEqual(0, stopping.recovered)
         self.assertTrue(stopping.parked, 'the run has to know it was left there, so it can put it back at the end')
 
 
@@ -2702,10 +2681,7 @@ class _BossFight(_WeeklyFlow):
 
 
 class TestBossFight(unittest.TestCase):
-    """Boss Fight spends its attempts through Auto Mode, so nothing here fights anything by hand.
-
-    The rail entry and the card header say different things, which is what decides how the mode gets named on that screen.
-    """
+    """Boss Fight spends its attempts through Auto Mode, so nothing here fights anything by hand."""
 
     def test_attempts_already_spent_stops_before_opening_the_mode(self):
         """`Attempts: 3/3` means the week is done, and going in anyway would spend nothing but time."""
@@ -2723,10 +2699,7 @@ class TestBossFight(unittest.TestCase):
 
 
 class _AutoBattles:
-    """A stand-in for the base task, scripted with how far the Auto Mode dialog gets.
-
-    Records what each wait was asked for as well as that it happened, because which wait gets the battle budget is the whole point of the helper.
-    """
+    """A stand-in for the base task, scripted with how far the Auto Mode dialog gets."""
 
     def __init__(self, has_auto=True, has_dialog=True, has_confirm=True, battles_end=True):
         self.has_auto = has_auto
@@ -2781,11 +2754,7 @@ class _AutoBattles:
 
 
 class TestAutoBattles(unittest.TestCase):
-    """The Auto Mode dialog, shared by the event Supply stages and Boss Fight.
-
-    The battles play out in real time, so the helper has to sit through them. `wait_pop_up` cannot do that: it gives each look `POP_UP_CHECK_TIME_OUT`
-    seconds and stops at the first that finds nothing, so a long budget handed to it is spent in about two seconds and the caller walks into a live fight.
-    """
+    """The Auto Mode dialog, shared by the event Supply stages and Boss Fight."""
 
     def test_the_auto_button_is_not_matched_by_the_dialog_it_opens(self):
         """Pressing Auto puts `Auto Mode Preparation` on screen, which an unanchored pattern matches just as readily as the button."""

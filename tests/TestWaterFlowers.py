@@ -11,13 +11,12 @@ methods = [
     n
     for n in node.body
     if isinstance(n, ast.FunctionDef)
-    and n.name in ("water_flowers", "_ensure_activity_panel", "free_time_layer", "do_food_flow")
+    and n.name in ("water_flowers", "_ensure_activity_panel", "free_time_layer")
 ]
 ns = {"re": re}
 exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), ns)
 water_flowers = ns["water_flowers"]
 ensure_panel = ns["_ensure_activity_panel"]
-do_food_flow = ns["do_food_flow"]
 
 
 class ActivityPanelTest(unittest.TestCase):

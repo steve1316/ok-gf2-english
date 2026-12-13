@@ -10,12 +10,11 @@ methods = [
     n
     for n in node.body
     if isinstance(n, ast.FunctionDef)
-    and n.name in ("_ensure_activity_panel", "_claim_activity_panel_rewards", "free_time_layer")
+    and n.name in ("_claim_activity_panel_rewards",)
 ]
 ns = {"re": re}
 exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), ns)
 claim_rewards = ns["_claim_activity_panel_rewards"]
-free_time_layer = ns["free_time_layer"]
 
 
 class ActivityPanelRewardRegressionTest(unittest.TestCase):

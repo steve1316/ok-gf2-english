@@ -1,4 +1,4 @@
-"""Check the debug-run tools: one saved frame per log line a second, and the remote control's seat in the bot's frame reads."""
+"""Check the debug-run tools: the saved frames, and the remote control's seat in the bot's frame reads."""
 
 import concurrent.futures
 import logging

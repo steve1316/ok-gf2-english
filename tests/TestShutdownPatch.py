@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from unittest.mock import patch as mock_patch
 
-import psutil
 
 source = Path(__file__).resolve().parents[1] / "src/patches/shutdown_patch.py"
 spec = importlib.util.spec_from_file_location("shutdown_patch", source)

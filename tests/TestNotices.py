@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.notices import NOTICES, Notice, unread_notices
+from src.notices import NOTICES
 from src.notices.store import load_read_ids, mark_read
 
 

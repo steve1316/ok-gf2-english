@@ -13,11 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
-from src.tasks.daily_summary import (
-    build_summary_lines,
-    create_task_summary_report,
-    iter_summary_candidates,
-)
+from src.tasks.daily_summary import create_task_summary_report
 from src.tasks.DailyTaskRunner import DailyTaskRunner
 
 

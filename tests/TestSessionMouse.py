@@ -14,27 +14,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.core.input_env import (  # noqa: E402
-    ENV_AUTO,
-    ENV_CONSOLE,
-    ENV_RDP,
-    KEY_CONSOLE_DEVICE,
-    KEY_ENVIRONMENT,
-    KEY_RDP_DEVICE,
-    KEY_SESSION_MOUSE,
-    KIND_CONSOLE,
     KIND_RDP,
     choose_input,
     input_key,
-    pinned_device,
 )
 from src.core.session_mouse import (  # noqa: E402
-    BTN_LEFT,
-    BTN_RIGHT,
     SessionMouseDevice,
     SessionMouseError,
-    absolute_point,
-    button_edges,
-    is_candidate,
     select_session_device,
 )
 

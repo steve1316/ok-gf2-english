@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import tests.OkTestCase as ok_case
-from tests.OkTestCase import _release_failed_setup, _wait_for_ocr_init
+from tests.OkTestCase import _release_failed_setup
 
 
 class OcrInitWaitTest(unittest.TestCase):
