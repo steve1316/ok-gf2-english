@@ -18,6 +18,12 @@ from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHER
 EVENT_BANNER = (0.104, 0.157)
 BANNER_PITCH = 0.079
 EVENT_SLOTS = 4
+# The list can sit scrolled, so the positions above are moved by however far the top banner's title is from where it is drawn unscrolled, which is
+# `EVENT_BANNER`'s height. Titles start at 0.037 to 0.046 across and the art's own lettering at 0.11, so the band stops between them. Lines of one
+# title sit up to 0.006 apart against 0.024 to the next banner, and titles are 0.013 tall or more while the serial number above the list is 0.008.
+BANNER_TITLE_BAND = (0.0, 0.06, 0.07, 0.2)
+BANNER_TITLE_GAP = 0.015
+BANNER_TITLE_HEIGHT = 0.01
 EVENT_PAGE = re.compile(r'Challenge|Supply|Story', re.I)
 # The older layout's button, the map's tab and the map's own title all read the bare word, in every click
 # on record. Anchored because some events' part cards read "Story 0% Supply 0%".
@@ -642,6 +648,27 @@ def banner_position(slot):
     return x, y + (slot - 1) * BANNER_PITCH
 
 
+def banner_shift(boxes, height):
+    """How far the banner list is scrolled from where `banner_position` expects it, read from the top banner's title.
+
+    Args:
+        boxes: OCR boxes from `BANNER_TITLE_BAND` of the home screen.
+        height: Frame height in pixels.
+
+    Returns:
+        The offset to add to a banner's y, as a fraction of the frame. Negative when the list is scrolled up, 0 when no title is read.
+    """
+    lines = sorted((box for box in boxes if box.height >= BANNER_TITLE_HEIGHT * height), key=lambda box: box.y)
+    if not lines:
+        return 0
+    top, bottom = lines[0].y, lines[0].y + lines[0].height
+    for line in lines[1:]:
+        if line.y - bottom > BANNER_TITLE_GAP * height:
+            break
+        bottom = max(bottom, line.y + line.height)
+    return (top + bottom) / 2 / height - EVENT_BANNER[1]
+
+
 def open_part_links(boxes, width, pattern):
     """Find the mode links on every open part card of an event page that splits its modes into parts.
 
@@ -1125,7 +1152,8 @@ class GlobalDailyTask(BaseGlobalTask):
         Returns:
             True once the event page is up, False when the slot opened nothing.
         """
-        self.click_relative(*banner_position(slot))
+        x, y = banner_position(slot)
+        self.click_relative(x, y + banner_shift(self.ocr(box=self.box_of_screen(*BANNER_TITLE_BAND), log=True), self.height))
         return bool(self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True))
 
     def no_event_tickets(self):
