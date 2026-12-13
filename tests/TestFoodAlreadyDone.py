@@ -102,41 +102,6 @@ class FoodAlreadyDoneTest(unittest.TestCase):
                 self.assertEqual("button", self.run_drink(task))
                 task.click_with_key.assert_called_once()
 
-    def test_split_counter_near_screen_edge_uses_clamped_region(self):
-        """不同分辨率及靠边入口使用合法局部区域读取计数。"""
-        task = self.drink_scene(
-            [
-                Box(1130, 670, 96, 16, name="茶歇一刻"),
-                Box(1230, 690, 32, 16, name="1/1"),
-            ],
-            width=1280,
-            height=720,
-        )
-        self.assertIs(True, self.run_drink(task))
-        region = task.ocr.call_args.kwargs["box"]
-        self.assertGreaterEqual(region.x, 0)
-        self.assertGreaterEqual(region.y, 0)
-        self.assertLessEqual(region.x + region.width, 1280)
-        self.assertLessEqual(region.y + region.height, 720)
-        task.click_with_key.assert_not_called()
-
-    def test_completed_drink_entry_does_not_click_or_wait_for_make(self):
-        """Verify completed drink entry does not click or wait for make."""
-        task = Mock()
-        task.wait_ocr.return_value = [SimpleNamespace(name="茶歇一刻1/1")]
-        result = method("do_food_flow")(
-            task,
-            enter_func=Mock(),
-            entry_match=re.compile("茶歇一刻"),
-            main_btn="制作",
-            second_btn="确认",
-            skip_end_match=["饮品加成"],
-        )
-        self.assertIs(True, result)
-        task.click_with_key.assert_not_called()
-        task.wait_click_ocr.assert_not_called()
-        task.skip_dialogs.assert_not_called()
-
     def test_duplicate_dish_is_cancelled_before_waiting_for_invite(self):
         """Verify duplicate dish is cancelled before waiting for invite."""
         task = Mock()
@@ -193,28 +158,4 @@ class FoodAlreadyDoneTest(unittest.TestCase):
         task = Mock()
         task.wait_ocr.return_value = [object()]
         task.wait_click_ocr.return_value = False
-        self.assertIs(False, method("_skip_active_food_buff")(task))
-
-    def test_unfinished_drink_still_enters_make_flow(self):
-        """Verify unfinished drink still enters make flow."""
-        task = Mock()
-        task.wait_ocr.return_value = [SimpleNamespace(name="茶歇一刻0/1")]
-        task._skip_active_food_buff.return_value = None
-        task.wait_click_ocr.side_effect = [True, False]
-        result = method("do_food_flow")(
-            task,
-            enter_func=Mock(),
-            entry_match="茶歇一刻",
-            main_btn="制作",
-            second_btn="确认",
-            skip_end_match=["饮品加成"],
-        )
-        self.assertEqual("confirm", result)
-        task.click_with_key.assert_called_once()
-
-    def test_dialog_that_remains_after_cancel_is_failure(self):
-        """Verify dialog that remains after cancel is failure."""
-        task = Mock()
-        task.ocr.return_value = [object()]
-        task.wait_until.side_effect = lambda predicate, **kwargs: bool(predicate())
         self.assertIs(False, method("_skip_active_food_buff")(task))

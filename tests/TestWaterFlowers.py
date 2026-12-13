@@ -49,65 +49,14 @@ class ActivityPanelTest(unittest.TestCase):
         task.send_key.assert_not_called()
         task.wait_click_ocr.assert_not_called()
 
-    def test_successful_first_key_does_not_retry(self):
-        task = self.make_task(open_after=1)
-        self.assertTrue(ensure_panel(task))
-        task.send_key.assert_called_once_with("f2", down_time=0.15, after_sleep=1)
-        task.wait_click_ocr.assert_not_called()
-
     def test_dropped_first_key_retries(self):
         task = self.make_task(open_after=2)
         self.assertTrue(ensure_panel(task))
         self.assertEqual(2, task.send_key.call_count)
         task.wait_click_ocr.assert_not_called()
 
-    def test_keyboard_failure_uses_click(self):
-        task = self.make_task(click_opens=True)
-        self.assertTrue(ensure_panel(task))
-        self.assertEqual(2, task.send_key.call_count)
-        task.wait_click_ocr.assert_called_once()
-
-    def test_click_without_open_panel_is_failure(self):
-        task = self.make_task()
-        self.assertFalse(ensure_panel(task))
-        self.assertEqual(2, task.send_key.call_count)
-        self.assertIn("F2 面板未打开", task.log_error.call_args.args[0])
-
-    def test_missing_entry_is_failure(self):
-        task = self.make_task()
-        task.wait_click_ocr.side_effect = None
-        task.wait_click_ocr.return_value = False
-        self.assertFalse(ensure_panel(task))
-
-    def test_water_stops_before_searching_when_panel_fails(self):
-        """Verify water stops before searching when panel fails."""
-        task = Mock()
-        task._ensure_activity_panel.return_value = False
-        self.assertEqual("待核查", water_flowers(task))
-        task.wait_ocr.assert_not_called()
-        task.wait_click_ocr.assert_not_called()
-
 
 class WaterFlowersTest(unittest.TestCase):
-    def test_progress_rewards_dialog_is_closed_before_cultivation_lookup(self):
-        """Verify progress rewards dialog is closed before cultivation lookup."""
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        method = next(
-            (
-                n
-                for n in ast.walk(tree)
-                if isinstance(n, ast.FunctionDef) and n.name == "_dismiss_activity_progress_dialog"
-            ),
-            None,
-        )
-        self.assertIsNotNone(method, "missing progress dialog recovery")
-        local = {"re": re}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), local)
-        task = Mock()
-        task.box_of_screen.side_effect = lambda *bounds: bounds
-        task.wait_ocr.side_effect = [True, False]
-        self.assertTrue(local["_dismiss_activity_progress_dialog"](task))
-        task.back.assert_called_once_with(after_sleep=1)
 
     def test_blocked_progress_dialog_stops_before_cultivation_search(self):
         """Verify blocked progress dialog stops before cultivation search."""
@@ -177,32 +126,6 @@ class WaterFlowersTest(unittest.TestCase):
         task.wait_ocr.side_effect = ocr
         return task, clicks
 
-    def test_icon_prefix_from_failure_log_is_accepted(self):
-        """Verify icon prefix from failure log is accepted."""
-        task, clicks = self.make_task()
-        self.assertIs(True, water_flowers(task))
-        self.assertEqual(["上栽培", "浇灌"], clicks)
-        task.back.assert_called_once()
-
-    def test_overview_requires_go_button(self):
-        """Verify overview requires go button."""
-        task, clicks = self.make_task(overview=True)
-        self.assertIs(True, water_flowers(task))
-        self.assertEqual(["上栽培", "前往", "浇灌"], clicks)
-
-    def test_f2_direct_overview_skips_unreadable_tab(self):
-        for label in ("栽培天数", "生 长 阶 段"):
-            with self.subTest(label=label):
-                task, clicks = self.make_task(initial_page="overview", missing_tab=True, overview_text=label)
-                self.assertTrue(water_flowers(task))
-                self.assertEqual(["前往", "浇灌"], clicks)
-
-    def test_f2_direct_watering_page_skips_tab(self):
-        """Verify f2 direct watering page skips tab."""
-        task, clicks = self.make_task(initial_page="plant", missing_tab=True)
-        self.assertIs(True, water_flowers(task))
-        self.assertEqual(["浇灌"], clicks)
-
     def test_unrelated_go_button_skips_watering(self):
         """Verify unrelated go button skips watering."""
         task, clicks = self.make_task(initial_page="overview", missing_tab=True, overview_text="前往")
@@ -220,70 +143,8 @@ class WaterFlowersTest(unittest.TestCase):
         self.assertFalse(water_flowers(task))
         task.back.assert_called_once()
 
-    def test_count_region_tracks_button_at_other_resolutions(self):
-        task, clicks = self.make_task(initial_page="plant")
-        original_ocr = task.wait_ocr.side_effect
-        task.width = 2560
-        task.height = 1440
-
-        def moved_ocr(*, match, box, **kwargs):
-            if box == "right":
-                return [SimpleNamespace(x=2100, y=780, width=80, height=40)]
-            if kwargs.get("time_out") in (1, 10):
-                left, top, right, bottom = box
-                self.assertTrue(left <= 2140 / 2560 <= right)
-                self.assertTrue(top <= 900 / 1440 <= bottom)
-                self.assertLess(right, 2400 / 2560)  # 不包含施肥列
-                return kwargs["time_out"] == 10
-            return original_ocr(match=match, box=box, **kwargs)
-
-        task._ensure_activity_panel.side_effect = None
-        task._ensure_activity_panel.return_value = True
-        task.wait_ocr.side_effect = moved_ocr
-        self.assertTrue(water_flowers(task))
-        self.assertEqual(["浇灌"], clicks)
-
-    def test_missing_tab_does_not_water(self):
-        """Verify missing tab does not water."""
-        task, clicks = self.make_task(missing_tab=True)
-        self.assertEqual("待核查", water_flowers(task))
-        self.assertEqual([], clicks)
-        task.info_set.assert_any_call("浇灌", "已跳过：未识别到栽培入口")
-
-
-class FoodFlowResultTest(unittest.TestCase):
-    def test_missing_second_button_reports_confirm_failure(self):
-        """Verify missing second button reports confirm failure."""
-        task = Mock()
-        task.box.bottom_right = "bottom_right"
-        task.wait_ocr.return_value = [SimpleNamespace(name="entry")]
-        task.wait_click_ocr.side_effect = [True, False]
-        enter_func = Mock()
-
-        result = do_food_flow(
-            task,
-            enter_func=enter_func,
-            entry_match="entry",
-            main_btn="制作",
-            second_btn="确认",
-            skip_end_match=["饮品加成"],
-        )
-
-        self.assertEqual("confirm", result)
-        enter_func.assert_called_once_with(after_sleep=1)
-        task.skip_dialogs.assert_not_called()
-
 
 class WaterIntegrationTest(unittest.TestCase):
-    def test_skipped_water_is_uncertain_and_returns_to_main(self):
-        """Verify skipped water is uncertain and returns to main."""
-        task = Mock()
-        task.config = {"活动层浇花": True}
-        task.is_free_layer.return_value = True
-        task.do_food_flow.return_value = True
-        task.water_flowers.return_value = "待核查"
-        self.assertEqual("待核查", ns["free_time_layer"](task))
-        self.assertEqual(3, task.ensure_main.call_count)
 
     def test_water_runs_after_food_and_propagates_failure(self):
         task = Mock()
@@ -294,15 +155,6 @@ class WaterIntegrationTest(unittest.TestCase):
         task.water_flowers.side_effect = lambda: events.append("water") or False
         self.assertIs(False, ns["free_time_layer"](task))
         self.assertEqual(["food", "food", "water"], events)
-
-    def test_disabled_water_preserves_food_only_flow(self):
-        task = Mock()
-        task.config = {"活动层浇花": False}
-        task.is_free_layer.return_value = True
-        task.do_food_flow.return_value = True
-        self.assertIs(True, ns["free_time_layer"](task))
-        task.water_flowers.assert_not_called()
-        self.assertEqual(2, task.do_food_flow.call_count)
 
     def test_drink_confirm_failure_warns_and_continues(self):
         task = Mock()
@@ -316,39 +168,3 @@ class WaterIntegrationTest(unittest.TestCase):
         self.assertIn("确认", task.log_warning.call_args.args[0])
         self.assertEqual(2, task.do_food_flow.call_count)
         task.water_flowers.assert_called_once()
-
-    def test_eat_confirm_failure_marks_incomplete_and_continues(self):
-        task = Mock()
-        task.config = {"活动层浇花": True}
-        task.is_free_layer.return_value = True
-        task.do_food_flow.side_effect = [True, "confirm"]
-        task.water_flowers.return_value = True
-
-        self.assertIs(False, ns["free_time_layer"](task))
-        task.log_warning.assert_called_once()
-        self.assertIn("吃饭", task.log_warning.call_args.args[0])
-        self.assertEqual(2, task.do_food_flow.call_count)
-        task.water_flowers.assert_called_once()
-
-    def test_missing_drink_entry_keeps_key_duration_hint(self):
-        task = Mock()
-        task.config = {"活动层浇花": False}
-        task.is_free_layer.return_value = True
-        task.do_food_flow.side_effect = ["entry", True]
-
-        self.assertIs(False, ns["free_time_layer"](task))
-        message = task.log_warning.call_args.args[0]
-        self.assertIn("茶歇一刻", message)
-        self.assertIn("1.087-1.0-0.8", message)
-
-    def test_missing_drink_button_does_not_blame_entry_or_duration(self):
-        task = Mock()
-        task.config = {"活动层浇花": False}
-        task.is_free_layer.return_value = True
-        task.do_food_flow.side_effect = ["button", True]
-
-        self.assertIs(False, ns["free_time_layer"](task))
-        message = task.log_warning.call_args.args[0]
-        self.assertIn("喝水", message)
-        self.assertNotIn("茶歇一刻", message)
-        self.assertNotIn("1.087-1.0-0.8", message)

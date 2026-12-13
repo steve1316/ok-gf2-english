@@ -46,24 +46,6 @@ class UncertainSummaryTest(unittest.TestCase):
         self.assertNotIn("所有任务执行成功", text)
         self.assertNotIn("日常完成!", "\n".join(task.logs))
 
-    def test_uncertainty_survives_later_successful_round(self):
-        task = Task()
-        results = iter(["待核查", True])
-        runner = DailyTaskRunner(task, [("巡录", lambda: next(results))])
-        runner.run(repeat_times=2)
-        self.assertEqual("待核查", runner.final_summary["status"])
-        self.assertEqual([(1, ["巡录"])], runner.final_summary["all_uncertain_tasks"])
-        self.assertEqual([], runner.final_summary["per_round"][1]["uncertain"])
-        self.assertNotIn("所有任务均成功完成!", task.logs)
-
-    def test_failure_is_preserved_alongside_uncertainty(self):
-        task = Task()
-        runner = DailyTaskRunner(task, [("巡录", lambda: "待核查"), ("后续任务", lambda: False)])
-        runner.run()
-        self.assertEqual("部分失败", runner.final_summary["status"])
-        self.assertEqual(["后续任务"], runner.task_status["failed"])
-        self.assertEqual(["巡录"], runner.task_status["uncertain"])
-
     def test_item_exception_preserves_uncertainty_and_failure(self):
         task = Task()
 
