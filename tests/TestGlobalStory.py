@@ -36,6 +36,7 @@ class FakeMap:
     clear_from_spot = Task.clear_from_spot
     clear_supply = Task.clear_supply
     clear_side_stages = Task.clear_side_stages
+    auto_is_live = Task.auto_is_live
     width, height = 1920, 1080
 
     def __init__(self, stages, start='KA-4', stuck=(), unmarked=(), unread=()):
@@ -233,7 +234,7 @@ class Card:
             press()
         return True
 
-    def find_boxes(self, *args, **kwargs):
+    def read_part_band(self):
         return [True] if self.cards_up.pop(0) else []
 
     def click(self, box):
@@ -429,14 +430,16 @@ class TestEventPage(unittest.TestCase):
         task.log_info.assert_called_once_with('Part 2 is not open yet.')
         task.clear_part.assert_not_called()
 
-    def test_an_empty_slot_or_one_with_no_cards_says_so(self):
-        for opened, line in ((False, 'No event banner'), (True, 'no part cards')):
-            task = mock.Mock()
-            task.open_event.return_value = opened
-            task.find_boxes.return_value = []
-            task.stop_flow.return_value = False
-            self.assertIsNone(Task.read_parts(task, 2))
-            self.assertIn(line, task.stop_flow.call_args.args[0])
+    def test_an_empty_slot_or_one_with_no_cards_is_skipped(self):
+        task = mock.Mock()
+        task.open_event.return_value = False
+        self.assertIsNone(Task.read_parts(task, 2))
+        task.read_part_band.assert_not_called()
+        task.open_event.return_value = True
+        task.read_part_band.return_value = []
+        task.stop_flow.return_value = False
+        self.assertIsNone(Task.read_parts(task, 2))
+        self.assertIn('no part cards', task.stop_flow.call_args.args[0])
 
 
 class TestFrames(TaskTestCase):

@@ -669,6 +669,30 @@ def banner_shift(boxes, height):
     return (top + bottom) / 2 / height - EVENT_BANNER[1]
 
 
+def part_titles(boxes):
+    """Find the part card titles in a read of an event page.
+
+    Args:
+        boxes: What OCR read.
+
+    Returns:
+        A list of `(title Box, part number)` pairs in the order read.
+    """
+    return [(box, float(found.group(1))) for box in boxes if box.name and (found := PART_NUMBER.search(box.name))]
+
+
+def names_a_part(boxes):
+    """Whether any of a read's text is a part card's title, which is what an event page split into parts shows.
+
+    Args:
+        boxes: What OCR read.
+
+    Returns:
+        True when one of them names a part.
+    """
+    return bool(part_titles(boxes))
+
+
 def open_part_links(boxes, width, pattern):
     """Find the mode links on every open part card of an event page that splits its modes into parts.
 
@@ -684,7 +708,7 @@ def open_part_links(boxes, width, pattern):
         A list of `(part number, link Box)` pairs in the order read. The number is 0 when the card's title could not be read.
     """
     spread = width * CARD_SPREAD
-    numbered = [(box, float(found.group(1))) for box in boxes if box.name and (found := PART_NUMBER.search(box.name))]
+    numbered = part_titles(boxes)
 
     def near(box, other):
         """Whether `box` and `other` sit in the same column of cards."""
@@ -1096,13 +1120,25 @@ class GlobalDailyTask(BaseGlobalTask):
     # //////////////////////////////////////////////////////////////////////////////////////////////////
     # Event Supply
 
+    def configured_slots(self, skipping):
+        """Read the banner slots to run off the setting, telling the user when it cannot be read.
+
+        Args:
+            skipping: What gets left out when it cannot, for the message.
+
+        Returns:
+            The slot numbers, or None when the setting is not a list of positions.
+        """
+        try:
+            return parse_banner_slots(self.config.get(BANNER_SLOTS))
+        except ValueError:
+            self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping {skipping}.', notify=True)
+            return None
+
     def run_event_supply(self):
         """Auto-battle the last cleared Supply stage of the event in each configured banner slot."""
         self.info_set('current_task', 'run_event_supply')
-        try:
-            slots = parse_banner_slots(self.config.get(BANNER_SLOTS))
-        except ValueError:
-            self.log_info(f'The {BANNER_SLOTS} setting is not a list of banner positions from 1 to {EVENT_SLOTS}, skipping Event Supply.', notify=True)
+        if (slots := self.configured_slots('Event Supply')) is None:
             return
         ran = 0
         for slot in slots:
@@ -1126,7 +1162,7 @@ class GlobalDailyTask(BaseGlobalTask):
         # whose effect no wait covers: the stage list is read outright, and Max only changes a number on a
         # dialog that is already up.
         if not self.open_event(slot):
-            return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}')
+            return False
         # Checked here, before anything is navigated to or spent. Without tickets the stage cannot be run
         # at all, so the whole trip through the map and the auto dialog would be for nothing.
         if self.no_event_tickets():
@@ -1150,11 +1186,13 @@ class GlobalDailyTask(BaseGlobalTask):
             slot: Which banner to open, counting from 1 at the top.
 
         Returns:
-            True once the event page is up, False when the slot opened nothing.
+            True once the event page is up. False when the slot opened nothing, which has then been reported and the flow stopped.
         """
         x, y = banner_position(slot)
         self.click_relative(x, y + banner_shift(self.ocr(box=self.box_of_screen(*BANNER_TITLE_BAND), log=True), self.height))
-        return bool(self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True))
+        if self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True):
+            return True
+        return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}')
 
     def no_event_tickets(self):
         """Whether the event has no tickets left, confirmed rather than believed on one look.
@@ -1241,9 +1279,20 @@ class GlobalDailyTask(BaseGlobalTask):
         cards = self.find_boxes(boxes, boundary=self.box_of_screen(*PART_BAND))
         # A page of part cards has no button of its own, so a bare "Supply" that OCR broke off one of them is
         # left to the card picker. Otherwise this is the same pattern and corner the older layout always used.
-        if not any(box.name and PART_NUMBER.search(box.name) for box in cards) and (direct := self.find_boxes(boxes, match=SUPPLY, boundary=self.box.bottom_right)):
+        if not names_a_part(cards) and (direct := self.find_boxes(boxes, match=SUPPLY, boundary=self.box.bottom_right)):
             return direct[0]
         return pick_supplies_link(cards, self.width)
+
+    def auto_is_live(self, button):
+        """Whether a stage panel's `Auto` can be pressed, which only a cleared stage's can.
+
+        Args:
+            button: The `Auto` text Box.
+
+        Returns:
+            True when it is not greyed out.
+        """
+        return self.calculate_color_percentage(AUTO_LIVE_COLOUR, button) >= AUTO_LIVE_MIN
 
     def open_repeatable_supply_stage(self):
         """Open the furthest-right Supply stage that can be auto-battled.
@@ -1260,7 +1309,7 @@ class GlobalDailyTask(BaseGlobalTask):
                 break
             self.click(stage)
             auto = self.wait_ocr(match=AUTO, box=self.box.bottom_right, time_out=5)
-            if auto and self.calculate_color_percentage(AUTO_LIVE_COLOUR, auto[0]) >= AUTO_LIVE_MIN:
+            if auto and self.auto_is_live(auto[0]):
                 return stage
             if not self.ocr(match=STAGE_PANEL, box=self.box.right):
                 self.log_info(f'{stage.name} did not open, pressing it again')
