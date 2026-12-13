@@ -676,21 +676,27 @@ class GlobalStoryTask(_SingleDailyFlow):
         parts, locked = cards
         for number in locked:
             self.log_info(f'Part {number:g} is not open yet.')
-        self.go_home()
+        # The cards on the event page that is up, or None once it has been left.
+        page = parts
         for part in parts:
             if part.story == 100 and part.supply == 100:
                 self.log_info(f'Part {part.number:g} is already at 100%.')
                 continue
-            # Read again, since the link has to be pressed on the page as it now is.
-            if not (cards := self.read_parts(slot)):
-                return True
-            fresh = next((card for card in cards[0] if card.number == part.number), None)
+            if page is None:
+                # Read again, since the link has to be pressed on the page as it now is.
+                if not (cards := self.read_parts(slot)):
+                    return True
+                page = cards[0]
+            fresh = next((card for card in page if card.number == part.number), None)
+            page = None
             if not fresh:
                 self.stop_flow(f'Could not find the Part {part.number:g} card again, skipping it.', dump='event_story')
             elif not self.clear_part(slot, fresh, stars):
                 self.stop_flow(f'Part {part.number:g} stopped early.', dump='event_story')
             else:
                 self.go_home()
+        if page is not None:
+            self.go_home()
         return True
 
     def clear_part(self, slot, part, stars):
