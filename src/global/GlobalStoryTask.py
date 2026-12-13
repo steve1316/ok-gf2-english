@@ -94,6 +94,13 @@ TURN_BAND = (0.0, 0.08, 0.2, 0.15)
 AUTO_TOGGLE = (0.867, 0.026, 0.892, 0.059)
 AUTO_ON_COLOUR = {'r': (90, 255), 'g': (60, 200), 'b': (0, 70)}
 AUTO_ON_MIN = 0.1
+# A tutorial popup, such as `Special Perspective` in a first battle, closes only from the X at top right, which OCR cannot read. The X is its
+# centre, at this height and width, with arms `CROSS_ARM` of the frame height long. On the popup the X's darkest point read 200 and the brightest
+# point beside it 51. Across the other kept story screens the first peaked at 119, and there the second read 164.
+CLOSE_CROSS = (0.969, 0.0454)
+CROSS_ARM = 0.01
+CROSS_LIT = 150
+CROSS_DARK = 100
 # The stage's name in the panel header, under its recommended level. It tells stages apart where their map labels read alike.
 STAGE_TITLE_BAND = (0.74, 0.095, 1.0, 0.16)
 # How many looks in a row may show the bare map, with nothing played yet, before the panel is taken to have closed on a lost press.
@@ -170,6 +177,22 @@ def skip_button(box):
     match = SKIP_ONE.search(box.name)
     per_char = box.width / len(box.name)
     return Box(int(box.x + per_char * match.start()), box.y, int(per_char * len(match.group())), box.height, name=match.group())
+
+
+def close_cross(frame):
+    """Whether a popup's close X is showing at top right.
+
+    Args:
+        frame: The game frame as a BGR array.
+
+    Returns:
+        True when the centre and the four arms of an X are bright and the gaps between the arms are dark.
+    """
+    height, width = frame.shape[:2]
+    x, y, arm = CLOSE_CROSS[0] * width, CLOSE_CROSS[1] * height, CROSS_ARM * height
+    cross = [frame[int(y + down * arm), int(x + right * arm)] for right, down in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1))]
+    gaps = [frame[int(y + down * arm), int(x + right * arm)] for right, down in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+    return bool(min(pixel.min() for pixel in cross) >= CROSS_LIT and max(pixel.max() for pixel in gaps) <= CROSS_DARK)
 
 
 def stage_action(boxes, width, height):
@@ -366,6 +389,9 @@ class GlobalStoryTask(_SingleDailyFlow):
                 # Not proof the stage ran, since a refused press can raise one too.
                 skipped = False
                 self.click(box, after_sleep=2)
+            elif action == 'wait' and close_cross(self.frame):
+                self.log_info('closing a popup from its X')
+                self.click_relative(*CLOSE_CROSS, after_sleep=2)
             elif action == 'battle':
                 played, skipped, fought = True, False, True
                 lit = self.calculate_color_percentage(AUTO_ON_COLOUR, self.box_of_screen(*AUTO_TOGGLE)) >= AUTO_ON_MIN
