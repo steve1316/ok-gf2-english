@@ -28,7 +28,7 @@ class BannerList(NamedTuple):
 # drawn with. A pitch that is wrong lands the click in the gap between two banners, which opens nothing
 # and is reported as there being no event there.
 EVENT_SLOTS = 4
-# The list can sit scrolled, so the positions above are moved by however far the top banner's title is from where it is drawn unscrolled, which is
+# The list can sit scrolled, so the banner positions are moved by however far the top banner's title is from where it is drawn unscrolled, which is
 # `PC_BANNERS.top`'s height. Titles start at 0.037 to 0.046 across and the art's own lettering at 0.11, so the band stops between them. Lines of one
 # title sit up to 0.006 apart against 0.024 to the next banner, and titles are 0.013 tall or more while the serial number above the list is 0.008.
 BANNER_TITLE_GAP = 0.015
@@ -442,8 +442,7 @@ LOUNGE_TRAVEL_X = 0.9646
 # Failing to find something costs a whole timeout each time it is asked, and asking four times over on a
 # screen that had already gone back to the deck is what made the end of every activity take nine seconds.
 #
-# The same list and threshold `is_free_layer` uses, since it is the same evidence about the same screen.
-# Read in one shot here rather than through that method, which polls on a timeout of its own.
+# The same list and threshold upstream's `is_free_layer` uses, since it is the same evidence about the same screen.
 DECK_KEY_HINTS = ['Esc', 'P', 'M', 'F1', 'F2', 'F3', 'F4']
 DECK_KEYS_NEEDED = 5
 # Android draws no key hints. The level pill at the top centre stays up for as long as the deck is walkable, unlike the room's name.
@@ -1637,13 +1636,11 @@ class GlobalDailyTask(StageMap):
 
         Args:
             time_out: Seconds to wait for it.
-            every_time: Passed to the PC check.
+            every_time: Unused, kept to match upstream's signature.
 
         Returns:
             True once it is up, False when the wait ran out.
         """
-        if not self.is_adb():
-            return super().is_free_layer(time_out=time_out, every_time=every_time)
         return bool(self.wait_until(self.in_walkable_deck, time_out=max(time_out, 0.01), settle_time=0))
 
     def leave_crew_deck(self):
@@ -1666,8 +1663,8 @@ class GlobalDailyTask(StageMap):
         Returns:
             True once the walkable deck is up, False when it was not reached.
         """
-        # No sleep: `is_free_layer` below waits for the movement key hints, which appear only once the deck
-        # has finished loading, so it already covers everything this sleep was covering.
+        # No sleep: `is_free_layer` below waits for the walkable deck, which shows only once it has finished loading,
+        # so it already covers everything this sleep was covering.
         if not self.wait_click_ocr(match=CREW_DECK, box=self.box.right, time_out=5):
             self.log_info('No Crew Deck entry on the home screen.')
             return False
@@ -1899,8 +1896,8 @@ class GlobalDailyTask(StageMap):
         Returns:
             True when the flower was watered or was already watered today, False when the Water button was not on screen or the press did not take.
         """
-        bands = self.pick((WATER_COUNTER_BAND, WATER_BUTTON_BAND), (ANDROID_WATER_COUNTER_BAND, ANDROID_WATER_BUTTON_BAND))
-        counter, button = (self.box_of_screen(*band) for band in bands)
+        counter = self.box_of_screen(*self.pick(WATER_COUNTER_BAND, ANDROID_WATER_COUNTER_BAND))
+        button = self.box_of_screen(*self.pick(WATER_BUTTON_BAND, ANDROID_WATER_BUTTON_BAND))
         if self.uses_left(counter, 'Water button') == 0:
             self.log_info('Water Flower: already watered today, so nothing to do.', notify=True)
             watered = True

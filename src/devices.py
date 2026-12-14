@@ -10,7 +10,6 @@ import atexit
 from pathlib import Path
 from typing import Any
 from typing import Callable
-from typing import Iterable
 from typing import Iterator
 
 import psutil
@@ -22,6 +21,7 @@ from ok.alas.emulator_windows import EmulatorManager
 from ok.device.DeviceManager import DeviceManager
 from ok.ui.qt.shell.connection import capture_options
 from ok.ui.qt.shell.run_bar import ConnectionPill
+from ok.util.process import kill_exe
 
 logger = Logger.get_logger(__name__)
 
@@ -34,9 +34,6 @@ LOOPBACK = "127.0.0.1:"
 
 # The addresses an emulator's adb port listens on.
 LISTEN_HOSTS = ("127.0.0.1", "0.0.0.0")
-
-# Process names the adb server runs under.
-ADB_NAMES = ("adb.exe", "adb")
 
 _patched = False
 
@@ -87,18 +84,16 @@ def dialling_only_listening(original: Callable) -> Callable:
     return adb_connect
 
 
-def emulator_exes(processes: Iterable[psutil.Process]) -> Iterator[str]:
-    """Yield the executable of every running emulator, reading a path only for a process whose name is an emulator's.
+def running_emulators() -> Iterator[str]:
+    """Stand in for `EmulatorManager.iter_running_emulator`, which ok-script's emulator discovery calls.
 
-    ok-script reads every process's command line instead, ~0.5s a Refresh on psutil 6 against ~5ms for the names.
-
-    Args:
-        processes: Processes as `psutil.process_iter(["name"])` yields them.
+    A path is read only for a process whose name is an emulator's. ok-script reads every process's command line instead, ~0.5s a Refresh on
+    psutil 6 against ~5ms for the names.
 
     Yields:
         The full path of each running emulator executable.
     """
-    for process in processes:
+    for process in psutil.process_iter(["name"]):
         if not Emulator.is_emulator(process.info.get("name") or ""):
             continue
         try:
@@ -106,15 +101,6 @@ def emulator_exes(processes: Iterable[psutil.Process]) -> Iterator[str]:
         except Exception:
             # Gone, or not ours to read - ok-script skips those too.
             continue
-
-
-def running_emulators() -> Iterator[str]:
-    """Stand in for `EmulatorManager.iter_running_emulator`, which ok-script's emulator discovery calls.
-
-    Yields:
-        The full path of each running emulator executable.
-    """
-    yield from emulator_exes(psutil.process_iter(["name"]))
 
 
 def pc_first(original: Callable) -> Callable:
@@ -198,28 +184,6 @@ def chipping_the_emulator_capture(original: Callable) -> Callable:
     return update_from
 
 
-def stop_bundled_adb():
-    """Kill every adb server started from the copy of adb bundled with this install.
-
-    An adb running from anywhere else belongs to another tool, so it is left alone. This runs while the process exits, so it logs a failure rather than
-    raising one.
-    """
-    try:
-        bin_dir = Path(_get_bin_dir()).resolve()
-        for proc in psutil.process_iter(["name"]):
-            if proc.info.get("name") not in ADB_NAMES:
-                continue
-            try:
-                if Path(proc.exe()).resolve().parent != bin_dir:
-                    continue
-                proc.kill()
-                logger.info(f"stopped the bundled adb server, pid {proc.pid}")
-            except psutil.Error as error:
-                logger.warning(f"could not stop an adb server, pid {proc.pid}: {error}")
-    except Exception as error:
-        logger.warning(f"could not look for the bundled adb server: {error}")
-
-
 def apply(config: dict):
     """Turn emulator support on, listing the PC window first and stopping the bundled adb server on exit.
 
@@ -235,5 +199,6 @@ def apply(config: dict):
     DeviceManager.adb_connect = dialling_only_listening(DeviceManager.adb_connect)
     EmulatorManager.iter_running_emulator = staticmethod(running_emulators)
     ConnectionPill.update_from = chipping_the_emulator_capture(ConnectionPill.update_from)
-    atexit.register(stop_bundled_adb)
+    # Only the bundled copy, since an adb running from anywhere else belongs to another tool.
+    atexit.register(kill_exe, abs_path=str(Path(_get_bin_dir()) / "adb.exe"))
     _patched = True

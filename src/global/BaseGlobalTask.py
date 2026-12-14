@@ -231,7 +231,7 @@ RESULT = 'Result'
 REWARDS_AT_START = 'Rewards at start'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
-# The badge's orange, which averages (32, 109, 240) in BGR.
+# The game's orange, on a shop tab badge and a cleared stage's check. It averages (32, 109, 240) in BGR.
 TAB_BADGE_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 
 
