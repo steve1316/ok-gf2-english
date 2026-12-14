@@ -1586,7 +1586,6 @@ class _Shop(_OnPC):
 
     shopping = GlobalDailyTask.shopping
     tab_has_badge = GlobalDailyTask.tab_has_badge
-    claim_free_boxes = GlobalDailyTask.claim_free_boxes
     info_set = lambda self, *args: None
     tally = lambda self, *args: None
     width = 1920
@@ -1633,7 +1632,7 @@ class _Shop(_OnPC):
     def click_box_by_match_position(self, found, match, after_sleep=0):
         self.opened.append(found[0].name)
 
-    def claim_free_box(self):
+    def claim_free_box(self, name):
         if self.opened and self.opened[-1] in self.free_on:
             self.free_on.remove(self.opened[-1])
             return True
