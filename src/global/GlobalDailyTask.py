@@ -8,22 +8,35 @@ from src.core.BaseGfTask import map_re, parse_time_option
 from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
-from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, BaseGlobalTask
+from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CENTRE_DIALOG, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, CONFIRM_BUTTON, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, TAB_BADGE_COLOUR
+from .StageMap import EVENT_BATTLE_TIME_OUT, MAP_TITLE_BAND, STAGE_LIMIT, STAGE_PANEL, STAGE_PIECE, STAGE_STEP, StageMap
+
+class BannerList(NamedTuple):
+    """Where one client draws the home screen's event banners, as fractions of the frame."""
+
+    # Where the first banner is clicked while the list is not scrolled.
+    top: tuple
+    # Height from one banner to the next.
+    pitch: float
+    # Where the top banner's title is read from.
+    title_band: tuple
+
 
 # Event. Banners stack down the top-left of the home screen, up to four at a time, and the event worth
 # running is not always the top one. Only the first banner has a measured position - every event draws its
 # own art, so there is nothing to match on, and the rest are stepped down from it by the pitch the list is
 # drawn with. A pitch that is wrong lands the click in the gap between two banners, which opens nothing
 # and is reported as there being no event there.
-EVENT_BANNER = (0.104, 0.157)
-BANNER_PITCH = 0.079
 EVENT_SLOTS = 4
 # The list can sit scrolled, so the positions above are moved by however far the top banner's title is from where it is drawn unscrolled, which is
-# `EVENT_BANNER`'s height. Titles start at 0.037 to 0.046 across and the art's own lettering at 0.11, so the band stops between them. Lines of one
+# `PC_BANNERS.top`'s height. Titles start at 0.037 to 0.046 across and the art's own lettering at 0.11, so the band stops between them. Lines of one
 # title sit up to 0.006 apart against 0.024 to the next banner, and titles are 0.013 tall or more while the serial number above the list is 0.008.
-BANNER_TITLE_BAND = (0.0, 0.06, 0.07, 0.2)
 BANNER_TITLE_GAP = 0.015
 BANNER_TITLE_HEIGHT = 0.01
+# Android draws the banners bigger. On a 1920x1080 MuMu capture their centres are 0.201, 0.294, 0.402 and 0.493, the top title is centred on 0.197
+# and runs from 0.169 to 0.224, and the next banner's first line starts at 0.25. The serial number above the list is at 0.104 and 0.009 tall.
+PC_BANNERS = BannerList((0.104, 0.157), 0.079, (0.0, 0.06, 0.07, 0.2))
+ANDROID_BANNERS = BannerList((0.104, 0.197), 0.098, (0.0, 0.11, 0.09, 0.26))
 EVENT_PAGE = re.compile(r'Challenge|Supply|Story', re.I)
 # The older layout's button, the map's tab and the map's own title all read the bare word, in every click
 # on record. Anchored because some events' part cards read "Story 0% Supply 0%".
@@ -36,16 +49,14 @@ SUPPLY = re.compile(r'^Supply$', re.I)
 #
 # The band starts below the mode entries up the sides of the page, which carry "Not enabled" of their own.
 PART_BAND = (0.0, 0.72, 1.0, 1.0)
-# The map's own title, top centre, naming the tab that is open. This is what says the Supply map came up:
-# the strip along the bottom carries both words whichever tab is showing, and the stage codes are the
-# event's own, so neither says which of the two maps is being read.
-MAP_TITLE_BAND = (0.30, 0.03, 0.70, 0.14)
 # A part card's link. Chiral Redundancy wrote "Supplies 0%" and Iliad writes "Supply 0%/100%".
 SUPPLY_LINK = re.compile(r'Suppl(?:y|ies)', re.I)
 NOT_ENABLED = re.compile(r'Not\s*enabled', re.I)
 # A card with nothing cleared has no stage that offers Auto, so there is nothing on its map to run. When OCR reads the percentage apart from
 # the link this does not match, and the card is kept rather than dropped.
 SUPPLY_UNTOUCHED = re.compile(r'Suppl(?:y|ies)\s*0\s*%', re.I)
+# A card with every stage cleared. A percentage read apart from its link does not match, and the card is looked into.
+SUPPLY_DONE = re.compile(r'Suppl(?:y|ies)\s*100\s*%', re.I)
 # Parts come in halves too, and Iliad's `Part 1.5` is a later part than `Part 1`.
 PART_NUMBER = re.compile(r'Part\s*(\d+(?:\.\d+)?)', re.I)
 # How far across one column of cards its text may spread, as a fraction of frame width. Chiral's two cards
@@ -75,21 +86,12 @@ EVENT_PAGE_DRAW_PAUSE = 3
 # Stage nodes sit in a horizontal band across the middle of the Supply map. Scanning a band rather than
 # the whole frame keeps the repeated scroll-and-look cheap.
 STAGE_BAND = (0.0, 0.38, 1.0, 0.62)
-# A stage label that OCR broke apart, known by the event's letters and the dash that keeps its first piece. Iliad's labels glitch as they draw, and
-# live reads of its Supply map came back with KF-1-5 as "KF-" + "5" on every look and KF-1-4 as "KF-1-" on half of them.
-STAGE_PIECE = re.compile(r'^[A-Z]{1,2}-')
 # How far the rightmost stage may move between two looks, as a fraction of frame width, and still count as the map having stopped. A broken label and
 # a whole one share their left edge to within a pixel, and Iliad's stages sit 0.24 of the frame apart, so this sits well clear of both.
 STAGE_SETTLED = 0.03
 STAGE_SWIPES = 5
 # A part has five Supply stages, so this reaches all of them with one look to spare for a label that read differently the second time.
 SUPPLY_TRIES = 6
-# How far left of the last stage tried the next one must sit, as a fraction of frame width. Stages are 0.24 apart, so this cannot re-pick the
-# same one and cannot skip its neighbour.
-STAGE_STEP = 0.1
-EVENT_BATTLE_TIME_OUT = 900
-# Heads every stage panel, locked ones included, so it says a press opened something that Esc will close rather than leaving the map.
-STAGE_PANEL = re.compile(r'Recommended\s*Level', re.I)
 # An unlocked stage that has not been cleared draws `Auto` greyed out, and OCR reads it the same as a live one, so the button's background tells
 # them apart. It is dark navy on a live button, which covers over half of it, and a flat (102, 102, 102) on a greyed one, which covers none.
 AUTO_LIVE_COLOUR = {'r': (0, 60), 'g': (0, 70), 'b': (0, 80)}
@@ -123,7 +125,8 @@ FLOWS = (
     (WISHLIST_FLOW, 'buy_wishlist',
      'Buys everything waiting in the shop Wishlist, one in-game shop at a time.\nSpends in-game currency, never real money, and only on what is already on the Wishlist.'),
     ('Run Event Supply', 'run_event_supply',
-     'Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can.\nWhich home screen banners to open is set below.'),
+     'First clears any uncleared Supply stages of each running event, then auto-battles the last one with the tickets left.\n'
+     'Which home screen banners to open is set below.'),
     ('Claim Boundary Push Rewards', 'claim_boundary_push',
      'Collects the Breakthrough rewards under Commissions.'),
     # Last, because it is the only flow that parks the run - up to `LOOP_TIME_OUT` seconds watching a static
@@ -164,9 +167,13 @@ INSTRUCTIONS = (
 # so it has to be clicked by position. Everything after that is real text. Opening it lands on the
 # Dispatch Room page, which is what we check to confirm the click landed.
 LOOP_ICON = (0.213, 0.896)
+# Android spaces the row wider, and the PC point lands on the chat icon. Measured off a 1920x1080 MuMu capture.
+ANDROID_LOOP_ICON = (0.267, 0.870)
 LOOP_SCREEN = re.compile(r'Dispatch Room|Start\s*Loop', re.I)
 START_LOOP = re.compile(r'Start\s*Loop', re.I)
 LOOP_ENDED = re.compile(r'Loop\s*ended', re.I)
+# The client asks before starting until its "Don't show this again" box has been ticked.
+LOOP_PROMPT = re.compile(r'start the Loop', re.I)
 
 # How long to wait for the in-game Loop to finish, and how often to look. The ceiling is generous because a batch that includes Gunsmoke Frontline
 # regularly runs well past ten minutes before it reports back.
@@ -200,8 +207,6 @@ CARD_GRID = (0.15, 0.18, 1.0, 1.0)
 # on Regular at 1920x1080, the badge spans x +207 to +226 and y -14 to +12. Treasured's tab is the same width with its label starting 15px
 # further left, so its badge should land at +221 to +240. The region covers both and stops short of the next tab's badge.
 TAB_BADGE_REGION = (0.099, -0.0185, 0.130, 0.0185)
-# The badge's orange, which averages (32, 109, 240) in BGR.
-TAB_BADGE_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 # How much of the region has to be that orange. Over 217 kept frames, a badged Regular tab reads 0.112 to 0.126 and anything else on the shop reads 0.000.
 # The idle deck reaches 0.005. The Items Obtained banner reaches 0.105, but the tabs are not being looked at then and a false reading only opens a tab.
 TAB_BADGE_LIT_FRACTION = 0.05
@@ -369,6 +374,9 @@ INGREDIENT_SPOTS = ((0.236, 0.283), (0.308, 0.283))
 # from bottom for the same reason - the button's region holds the word Water and no number at all.
 WATER_BUTTON_BAND = (0.74, 0.44, 0.87, 0.57)
 WATER_COUNTER_BAND = (0.74, 0.57, 0.87, 0.65)
+# The Android client draws the button and its counter lower and further left.
+ANDROID_WATER_BUTTON_BAND = (0.71, 0.63, 0.81, 0.71)
+ANDROID_WATER_COUNTER_BAND = (0.71, 0.73, 0.81, 0.79)
 
 # How many times to look after pressing Water, and how long to wait between looks. The press already waits 2s, and one more look covers a
 # counter still ticking over behind it. It only reads, and never presses Water a second time.
@@ -425,7 +433,7 @@ STATION_PROMPT_TIME_OUT = 4
 FAST_TRAVEL = re.compile(r'Fast Travel', re.I)
 # Anchored, because every entry under the header starts with the same word - "Lounge Display Wall".
 LOUNGE = re.compile(r'^Lounge\W*$', re.I)
-FAST_TRAVEL_PANEL = (0.74, 0.08, 1.0, 1.0)
+FAST_TRAVEL_PANEL = (0.69, 0.08, 1.0, 1.0)
 LOUNGE_TRAVEL_X = 0.9646
 
 # The movement key hints along the top of the walkable deck. Seeing them means an activity is well and
@@ -438,6 +446,9 @@ LOUNGE_TRAVEL_X = 0.9646
 # Read in one shot here rather than through that method, which polls on a timeout of its own.
 DECK_KEY_HINTS = ['Esc', 'P', 'M', 'F1', 'F2', 'F3', 'F4']
 DECK_KEYS_NEEDED = 5
+# Android draws no key hints. The level pill at the top centre stays up for as long as the deck is walkable, unlike the room's name.
+ANDROID_DECK_LEVEL = re.compile(r'Lv\.?\s*\d+', re.I)
+ANDROID_DECK_LEVEL_BOX = (0.47, 0.02, 0.60, 0.10)
 
 # What undoes each movement key. Stations are chained inside one visit, so the character walks back to the
 # entrance between them rather than leaving and coming in again, and every walk is timed from that entrance.
@@ -450,6 +461,9 @@ OPPOSITE_KEYS = {'w': 's', 's': 'w', 'a': 'd', 'd': 'a'}
 # hold at every other window size.
 DRINK_BUFF_ICON = (0.0547, 0.8981, 0.0714, 0.9278)
 FOOD_BUFF_ICON = (0.0750, 0.8981, 0.0932, 0.9278)
+# The Android client draws the two icons larger and further right.
+ANDROID_DRINK_BUFF_ICON = (0.0691, 0.9128, 0.0889, 0.9480)
+ANDROID_FOOD_BUFF_ICON = (0.0971, 0.9128, 0.1169, 0.9480)
 
 # What counts as lit. Across every Crew Deck frame kept so far a lit icon reads 0.55-0.68 blue and an
 # unlit one reads 0.00, at every size down to 960x540, so anything in between separates them with room
@@ -490,21 +504,23 @@ class Station(NamedTuple):
     # Where this activity's buff icon sits in the bottom-left corner, as fractions of the frame. None for an
     # activity that grants no buff, which has nothing at the entrance to say whether it has been done.
     buff_icon: tuple
+    # The same icon where the Android client draws it.
+    android_buff_icon: tuple
     # Config key switching this station on, or None for one that always runs.
     toggle: str = None
 
 
 # Visited in this order, each starting from the deck entrance.
 STATIONS = (
-    Station('Tea Time', TEA_TIME, ['a', 'w', 'd'], 'Tea Time Walk', 0.7, 'make_drink', DRINK_BUFF_ICON),
+    Station('Tea Time', TEA_TIME, ['a', 'w', 'd'], 'Tea Time Walk', 0.7, 'make_drink', DRINK_BUFF_ICON, ANDROID_DRINK_BUFF_ICON),
     # Holds `s`, then taps `d`, the same as the CN route. On 2026-11-20 the hold alone stopped just short:
     # only the doll's talk was on offer, and one tap right brought Delicious Cuisine into reach.
-    Station('Delicious Cuisine', DELICIOUS_CUISINE, ['s', 'd'], 'Delicious Cuisine Walk', 1, 'cook_dish', FOOD_BUFF_ICON),
+    Station('Delicious Cuisine', DELICIOUS_CUISINE, ['s', 'd'], 'Delicious Cuisine Walk', 1, 'cook_dish', FOOD_BUFF_ICON, ANDROID_FOOD_BUFF_ICON),
     # Last, and the only station that always costs its walk. Watering grants no buff, so nothing in the
     # corner says whether it has been done - the only counter that says so is on the flower's own screen,
     # behind the walk. Putting it after the two that can be ruled out from the entrance keeps that cost
     # last rather than in front of trips that may not be needed.
-    Station('Water Flower', MANAGE_FLOWER, ['d', 's', 'd'], 'Water Flower Walk', 0.35, 'water_flower', None, 'Water Flower'),
+    Station('Water Flower', MANAGE_FLOWER, ['d', 's', 'd'], 'Water Flower Walk', 0.35, 'water_flower', None, None, 'Water Flower'),
 )
 
 
@@ -635,25 +651,27 @@ def parse_banner_slots(option):
     return slots
 
 
-def banner_position(slot):
+def banner_position(slot, banners):
     """Where a banner slot's click point sits, as a fraction of the frame.
 
     Args:
         slot: The slot number, counting from 1 at the top of the list.
+        banners: The `BannerList` of the client in use.
 
     Returns:
         An (x, y) pair for `click_relative`.
     """
-    x, y = EVENT_BANNER
-    return x, y + (slot - 1) * BANNER_PITCH
+    x, y = banners.top
+    return x, y + (slot - 1) * banners.pitch
 
 
-def banner_shift(boxes, height):
+def banner_shift(boxes, height, banners):
     """How far the banner list is scrolled from where `banner_position` expects it, read from the top banner's title.
 
     Args:
-        boxes: OCR boxes from `BANNER_TITLE_BAND` of the home screen.
+        boxes: OCR boxes from the banner title band of the home screen.
         height: Frame height in pixels.
+        banners: The `BannerList` of the client in use.
 
     Returns:
         The offset to add to a banner's y, as a fraction of the frame. Negative when the list is scrolled up, 0 when no title is read.
@@ -666,7 +684,7 @@ def banner_shift(boxes, height):
         if line.y - bottom > BANNER_TITLE_GAP * height:
             break
         bottom = max(bottom, line.y + line.height)
-    return (top + bottom) / 2 / height - EVENT_BANNER[1]
+    return (top + bottom) / 2 / height - banners.top[1]
 
 
 def part_titles(boxes):
@@ -751,6 +769,20 @@ def pick_supplies_link(boxes, width):
     return max(links, key=lambda pair: (pair[0], pair[1].x))[1]
 
 
+def uncleared_supply_links(boxes, width):
+    """Find the open parts that still have Supply stages to clear.
+
+    Args:
+        boxes: What OCR read across the part cards.
+        width: Frame width in pixels, for measuring how far apart two boxes are.
+
+    Returns:
+        `(part number, link Box)` pairs, oldest part first. A card whose percentage could not be read is kept.
+    """
+    links = open_part_links(boxes, width, SUPPLY_LINK)
+    return sorted((pair for pair in links if not SUPPLY_DONE.search(pair[1].name)), key=lambda pair: pair[0])
+
+
 def rightmost_stage(boxes):
     """The furthest-right stage label on an event's Supply map.
 
@@ -806,7 +838,7 @@ def reverse_walk(keys, times):
     return [OPPOSITE_KEYS[key] for key in reversed(keys)], list(reversed(times))
 
 
-class GlobalDailyTask(BaseGlobalTask):
+class GlobalDailyTask(StageMap):
     """Daily upkeep on the Global client.
 
     Global ships its own Loop automation, so this task mostly starts that and then picks up the handful of things Loop does not cover.
@@ -864,11 +896,14 @@ class GlobalDailyTask(BaseGlobalTask):
         """
         self.info_set('current_task', 'start_loop')
         # No sleep: the wait below is for the screen this click opens, so it already covers the loading.
-        self.click_relative(*LOOP_ICON)
+        self.click_relative(*self.pick(LOOP_ICON, ANDROID_LOOP_ICON))
         if not self.wait_ocr(match=LOOP_SCREEN, box=self.box.left, time_out=SCREEN_SETTLE_TIME_OUT, log=True):
             return self.stop_flow('Clicking the Loop icon did not open the Dispatch Room, skipping.')
         if not self.wait_click_ocr(match=START_LOOP, box=self.box.bottom_left, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
             return self.stop_flow('Could not find the Start Loop button, skipping.')
+        dialog = self.box_of_screen(*CENTRE_DIALOG)
+        if self.wait_ocr(match=LOOP_PROMPT, box=dialog, time_out=2) and not self.wait_click_ocr(match=CONFIRM_BUTTON, box=dialog, time_out=5, after_sleep=2):
+            return self.stop_flow('Could not confirm starting the Loop, skipping.', dump='loop_prompt')
         self.log_info('Loop started, waiting for it to finish.', notify=True)
         if self.poll_ocr(LOOP_ENDED, box=self.box.top, time_out=LOOP_TIME_OUT, interval=LOOP_POLL_INTERVAL):
             self.log_info('Loop finished.', notify=True)
@@ -929,10 +964,11 @@ class GlobalDailyTask(BaseGlobalTask):
             tab: The pattern that found the label, used to locate the tab's first word inside it.
 
         Returns:
-            True when the badge is there or there is no frame to tell from, since a skipped tab loses its free box. False when the tab has no badge.
+            True when the badge is there or it cannot be told, since a skipped tab loses its free box. False when the tab has no badge. An emulator
+            cannot be told: its tabs are wider, and where the badge lands on them has not been measured.
         """
         frame = self.frame
-        if frame is None:
+        if frame is None or self.is_adb():
             return True
         word_x = label.x + label.width * tab.search(label.name).start() / len(label.name)
         left, top, right, bottom = TAB_BADGE_REGION
@@ -1136,7 +1172,7 @@ class GlobalDailyTask(BaseGlobalTask):
             return None
 
     def run_event_supply(self):
-        """Auto-battle the last cleared Supply stage of the event in each configured banner slot."""
+        """First-clear the Supply stages of each configured event, then auto-battle the last cleared one."""
         self.info_set('current_task', 'run_event_supply')
         if (slots := self.configured_slots('Event Supply')) is None:
             return
@@ -1167,6 +1203,11 @@ class GlobalDailyTask(BaseGlobalTask):
         # at all, so the whole trip through the map and the auto dialog would be for nothing.
         if self.no_event_tickets():
             return self.stop_flow('No event tickets left, so there is nothing to run.')
+        if not self.first_clear_supply(slot):
+            return False
+        if self.no_event_tickets():
+            self.log_info('Every event ticket went on first clears.')
+            return self.go_home()
         if not self.open_supply_map():
             if self.ocr(match=SUPPLY_UNTOUCHED, box=self.box.bottom):
                 return self.stop_flow('Nothing is cleared in any open Supply part yet, so there is nothing to auto-battle.')
@@ -1179,6 +1220,77 @@ class GlobalDailyTask(BaseGlobalTask):
             return self.stop_flow('Could not run the Supply auto battles, skipping.', dump='event_supply_auto_battles')
         self.go_home()
 
+    def first_clear_supply(self, slot):
+        """First-clear the uncleared Supply stages of each open part, oldest part first, at one event ticket each.
+
+        Every Supply stage pays the same, so a first clear is worth as much as a repeat of the last one and opens the next.
+
+        Args:
+            slot: The banner slot, with its event page up.
+
+        Returns:
+            True with the event page up again, False when it could not be got back.
+        """
+        visited = set()
+        while tickets := self.event_tickets():
+            if cards := self.read_part_band():
+                part = next((pair for pair in uncleared_supply_links(cards, self.width) if pair[0] not in visited), None)
+                if not part:
+                    break
+                number, link = part
+                visited.add(number)
+                self.click(link)
+                opened = self.press_supply_tab()
+            elif not (opened := self.open_supply_map()):
+                # The older layout has no part cards and one Supply map. Not reaching it is reported by the auto battles' own try.
+                break
+            if opened and self.clear_supply(tickets):
+                self.go_home()
+            else:
+                self.stop_flow('Could not first clear the Supply stages of a part.', dump='event_supply_first_clear')
+            if not self.open_event(slot):
+                return False
+            if not cards:
+                break
+        if tickets is None:
+            self.log_info('Could not read the ticket count, so no Supply stage is first cleared.')
+        return True
+
+    def clear_supply(self, tickets):
+        """Play each uncleared stage of the Supply map that is up, while the tickets last.
+
+        The stage is not taken from under the chevron, since the Supply map stops scrolling before its last stages get there.
+
+        Args:
+            tickets: How many event tickets are left.
+
+        Returns:
+            True when nothing is left that can be played, False when something was not understood.
+        """
+        seen = set()
+        for _ in range(min(tickets, STAGE_LIMIT)):
+            self.sleep(PAGE_DRAW_PAUSE)
+            stage = self.open_stage_in_view()
+            if not stage:
+                # Looked at twice, since one read can lose a label.
+                self.sleep(PAGE_DRAW_PAUSE)
+                stage = self.open_stage_in_view()
+            if not stage:
+                break
+            self.log_info(f'first clearing Supply stage {stage.name}')
+            if not self.play_unplayed(stage, seen):
+                return False
+        return True
+
+    def read_part_band(self):
+        """Read the part cards along the bottom of an event page.
+
+        Returns:
+            What OCR read across them, or an empty list when no card's title is there.
+        """
+        boxes = self.find_boxes(self.ocr(box=self.box.bottom), boundary=self.box_of_screen(*PART_BAND))
+        return boxes if names_a_part(boxes) else []
+
     def open_event(self, slot):
         """Click a banner slot on the home screen and wait for its event page.
 
@@ -1188,8 +1300,10 @@ class GlobalDailyTask(BaseGlobalTask):
         Returns:
             True once the event page is up. False when the slot opened nothing, which has then been reported and the flow stopped.
         """
-        x, y = banner_position(slot)
-        self.click_relative(x, y + banner_shift(self.ocr(box=self.box_of_screen(*BANNER_TITLE_BAND), log=True), self.height))
+        banners = self.pick(PC_BANNERS, ANDROID_BANNERS)
+        x, y = banner_position(slot, banners)
+        boxes = self.ocr(box=self.box_of_screen(*banners.title_band), log=True)
+        self.click_relative(x, y + banner_shift(boxes, self.height, banners))
         if self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True):
             return True
         return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}')
@@ -1511,10 +1625,26 @@ class GlobalDailyTask(BaseGlobalTask):
         """Whether the walkable Crew Deck is on screen, in one look.
 
         Returns:
-            True when enough of the movement key hints are up to mean the deck is back.
+            True when enough of the movement key hints are up to mean the deck is back, or on an emulator when the level pill is up.
         """
+        if self.is_adb():
+            return bool(self.ocr(box=self.box_of_screen(*ANDROID_DECK_LEVEL_BOX), match=ANDROID_DECK_LEVEL))
         hints = self.find_boxes(self.ocr(box=self.box.top), match=DECK_KEY_HINTS)
         return len(hints) >= DECK_KEYS_NEEDED
+
+    def is_free_layer(self, time_out=20, every_time=1):
+        """Wait for the walkable deck.
+
+        Args:
+            time_out: Seconds to wait for it.
+            every_time: Passed to the PC check.
+
+        Returns:
+            True once it is up, False when the wait ran out.
+        """
+        if not self.is_adb():
+            return super().is_free_layer(time_out=time_out, every_time=every_time)
+        return bool(self.wait_until(self.in_walkable_deck, time_out=max(time_out, 0.01), settle_time=0))
 
     def leave_crew_deck(self):
         """Back out to the home screen with Escape.
@@ -1672,7 +1802,8 @@ class GlobalDailyTask(BaseGlobalTask):
                 continue
             # Through `box_of_screen` rather than by multiplying out the fractions, so the regions hold on
             # a window that is letterboxed as well as one that is merely a different size.
-            fraction = blue_fraction(self.box_of_screen(*station.buff_icon).crop_frame(frame))
+            region = self.pick(station.buff_icon, station.android_buff_icon)
+            fraction = blue_fraction(self.box_of_screen(*region).crop_frame(frame))
             lit[station.label] = fraction >= BUFF_LIT_FRACTION
             # The number goes in the log beside the verdict. A reading that is wrong and one that is merely
             # close both read as "up" on their own, and a false "up" silently gives up that activity for the
@@ -1768,7 +1899,8 @@ class GlobalDailyTask(BaseGlobalTask):
         Returns:
             True when the flower was watered or was already watered today, False when the Water button was not on screen or the press did not take.
         """
-        counter, button = self.box_of_screen(*WATER_COUNTER_BAND), self.box_of_screen(*WATER_BUTTON_BAND)
+        bands = self.pick((WATER_COUNTER_BAND, WATER_BUTTON_BAND), (ANDROID_WATER_COUNTER_BAND, ANDROID_WATER_BUTTON_BAND))
+        counter, button = (self.box_of_screen(*band) for band in bands)
         if self.uses_left(counter, 'Water button') == 0:
             self.log_info('Water Flower: already watered today, so nothing to do.', notify=True)
             watered = True

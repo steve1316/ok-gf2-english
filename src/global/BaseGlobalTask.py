@@ -24,6 +24,8 @@ STOPPED_BY_USER = (TaskDisabledException, FinishedException)
 # character classes for case. Anything referenced by more than one module in this package belongs here
 # rather than being restated, because the Global client does rename labels - Public Area became Crew Deck.
 CONFIRM = re.compile(r'Confirm', re.I)
+# The button alone, for a dialog whose own question starts with the word.
+CONFIRM_BUTTON = re.compile(r'^Confirm$', re.I)
 CANCEL = re.compile(r'Cancel', re.I)
 CLICK_ANYWHERE = re.compile(r'(Click|Tap) anywhere', re.I)
 CAMPAIGN = re.compile(r'Campaign', re.I)
@@ -53,6 +55,8 @@ AUTO_DIALOG = re.compile(r'Number of Auto Battles', re.I)
 ITEMS_OBTAINED = re.compile(r'Items Obtained', re.I)
 # Sets the battle count to the most the remaining Expenditure allows. Unlabelled, so clicked by position.
 MAX_BATTLES = (0.653, 0.518)
+# The Android dialog is wider, and the PC point lands on its plus button, which adds one battle. Measured off a 1920x1080 MuMu capture.
+ANDROID_MAX_BATTLES = (0.691, 0.521)
 
 # What the end of a run of auto battles can look like. The reward summary is the expected outcome, but the
 # click-anywhere overlay is what actually blocks progress, and it is not always preceded by a title the poll
@@ -117,6 +121,32 @@ NAV_STRIP_TOP = 0.86
 # straight to the home screen, where backing out has to unwind one screen at a time. Unlabelled, so it
 # has to be clicked by position. On the home screen itself that spot is empty, so a stray press is safe.
 HOME_BUTTON = (0.076, 0.048)
+
+# An emulator draws the same screens as the PC at this size, which is what every position here was measured on.
+ANDROID_SIZE = (1920, 1080)
+ANDROID_DPI = 240
+
+# The Android client draws its home button and the Crew Deck's map button away from the PC spots. Measured off 1920x1080 MuMu captures.
+ANDROID_HOME_BUTTON = (0.098, 0.060)
+ANDROID_MAP_ICON = (0.159, 0.060)
+
+# Android has no WASD. The Crew Deck has a joystick in the bottom-left instead, held down and pushed to walk. `STICK_THROW` is a fraction of the
+# frame height, the 180px that walked the character in testing.
+STICK_CENTRE = (0.155, 0.758)
+STICK_THROW = 0.167
+STICK_DIRECTIONS = {'w': (0, -1), 'a': (-1, 0), 's': (0, 1), 'd': (1, 0)}
+
+# The wait between touching the stick and dragging it. With none, both can land in one game frame, which reads as a touch that never moved and the
+# character stays put.
+STICK_SETTLE = 0.1
+
+# Where a dialog in the middle of the screen keeps its text and buttons. Deeper than `box.center`, which ends at 0.75 and so misses the Android
+# client's Confirm at 0.75.
+CENTRE_DIALOG = (0.25, 0.25, 0.75, 0.82)
+
+# `click_box_by_match_position` presses this far down from a label's top edge at most. Android read the Commissions tab row as one box 89px tall,
+# from 23 down, against text centred on 74, so the press landed above the tabs.
+WORD_HEIGHT = 30 / 1080
 
 # How long to give the home button before falling back to backing out with Escape, and how often to look.
 # The timeout is short on purpose: when the button does not take, waiting on it just looks like the bot
@@ -201,6 +231,8 @@ RESULT = 'Result'
 REWARDS_AT_START = 'Rewards at start'
 # How long the last run took, drawn at the top once it ends. The header shows the live clock while a run is going, and drops it the moment it stops.
 ELAPSED = 'Time Elapsed'
+# The badge's orange, which averages (32, 109, 240) in BGR.
+TAB_BADGE_COLOUR = {'r': (200, 255), 'g': (70, 150), 'b': (0, 70)}
 
 
 def first_counter(name):
@@ -396,7 +428,76 @@ class BaseGlobalTask(BaseGfTask):
         """
         held = kwargs.get('down_time', args[0] if args else 0)
         self.log_info(f'Holding {str(key).upper()} for {held}s' if held >= HELD_KEY else f'Pressing {str(key).title()}')
+        name = str(key).lower()
+        if (name in STICK_DIRECTIONS or name == 'm') and self.is_adb():
+            if name == 'm':
+                self.click_relative(*ANDROID_MAP_ICON)
+            else:
+                self.push_stick(STICK_DIRECTIONS[name], held)
+            self.sleep(kwargs.get('after_sleep', 0))
+            return True
         return self.despite_cursor_error(super().send_key, 'send_key', key, *args, **kwargs)
+
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # //////////////////////////////////////////////////////////////////////////////////////////////////
+    # Standing in for the keyboard on an emulator
+
+    def push_stick(self, direction, seconds):
+        """Hold the Crew Deck joystick one way, then let go.
+
+        One `input motionevent` shell script, which on Android 12 adds almost nothing to the hold. The same walk timings as the PC reach every Crew
+        Deck station.
+
+        Args:
+            direction: The `(x, y)` step from `STICK_DIRECTIONS`.
+            seconds: How long to hold the stick.
+        """
+        x, y = round(STICK_CENTRE[0] * self.width), round(STICK_CENTRE[1] * self.height)
+        throw = STICK_THROW * self.height
+        to_x, to_y = round(x + direction[0] * throw), round(y + direction[1] * throw)
+        self.adb_shell(f'input motionevent DOWN {x} {y}; sleep {STICK_SETTLE}; input motionevent MOVE {to_x} {to_y}; sleep {seconds}; input motionevent UP {to_x} {to_y}')
+
+    def pick(self, pc, android):
+        """Choose between the value measured on the PC and the one measured on an emulator.
+
+        Args:
+            pc: What the PC client needs.
+            android: What the Android client needs.
+
+        Returns:
+            `android` on an emulator, else `pc`.
+        """
+        return android if self.is_adb() else pc
+
+    def click_with_key(self, hold_key, result, delay1=1, delay2=0.5, after_sleep=0):
+        """Click while holding a modifier. An emulator has no hidden cursor to bring up, so there it is a plain tap.
+
+        Args:
+            hold_key: The modifier to hold on the PC.
+            result: What to click.
+            delay1: Seconds the modifier is held on the PC.
+            delay2: Seconds between pressing the modifier and clicking on the PC.
+            after_sleep: Seconds to wait afterwards.
+        """
+        if self.is_adb():
+            self.click(result, after_sleep=after_sleep)
+            return
+        super().click_with_key(hold_key, result, delay1=delay1, delay2=delay2, after_sleep=after_sleep)
+
+    def check_display(self):
+        """Stop the run when the emulator is not at the size and density the positions were measured on. Does nothing on the PC.
+
+        Raises:
+            RuntimeError: The emulator is at another size or density.
+        """
+        if not self.is_adb():
+            return
+        # An override is printed after the physical value, so the last one wins. MuMu reports the size in portrait.
+        sizes = re.findall(r'(\d+)x(\d+)', self.adb_shell('wm size'))
+        width, height = sorted(map(int, sizes[-1]), reverse=True)
+        dpi = int(re.findall(r'\d+', self.adb_shell('wm density'))[-1])
+        if (width, height) != ANDROID_SIZE or dpi != ANDROID_DPI:
+            raise RuntimeError(f'Set the emulator to 1920x1080 at 240 DPI. It is at {width}x{height}, {dpi} DPI.')
 
     def click(self, *args, **kwargs):
         """Click, saying where on the Log row and surviving the cursor being fought over.
@@ -512,6 +613,10 @@ class BaseGlobalTask(BaseGfTask):
             return None
         # The same beat `wait_click_ocr` waits, and for the same reason - this is a press like any other.
         self.sleep(pause)
+        if self.is_adb() and result[0].height > (line := int(WORD_HEIGHT * self.height)):
+            # Trimmed to the middle of the label, since the press is measured from the top.
+            word = result[0]
+            result = [Box(word.x, word.y + (word.height - line) // 2, word.width, line, name=word.name)]
         self.click_box_by_match_position(result, match, after_sleep=after_sleep)
         return result[0]
 
@@ -745,14 +850,14 @@ class BaseGlobalTask(BaseGfTask):
         if not self.wait_click_ocr(match=AUTO, box=self.box.bottom_right, time_out=5):
             self.log_info('found no Auto button on this screen')
             return False
-        if not self.wait_ocr(match=AUTO_DIALOG, box=self.box.center, time_out=5):
+        if not self.wait_ocr(match=AUTO_DIALOG, box=self.box_of_screen(*CENTRE_DIALOG), time_out=5):
             self.log_info('the Auto Mode dialog did not open')
             return False
         # Take the maximum the remaining Expenditure allows. Missing this button costs a smaller run, not a
         # wrong one, so it is not worth failing over. Nothing waits on it either, because it only changes a
         # number on a dialog that is already up.
-        self.click_relative(*MAX_BATTLES, after_sleep=1)
-        if not self.wait_click_ocr(match=CONFIRM, box=self.box.center, time_out=5):
+        self.click_relative(*self.pick(MAX_BATTLES, ANDROID_MAX_BATTLES), after_sleep=1)
+        if not self.wait_click_ocr(match=CONFIRM, box=self.box_of_screen(*CENTRE_DIALOG), time_out=5):
             self.log_info('could not confirm the auto battles')
             return False
         # Whole frame rather than a region: the summary title sits at the top and the overlay prompt at the
@@ -829,7 +934,7 @@ class BaseGlobalTask(BaseGfTask):
         # Answer the leave-the-Crew-Deck confirmation rather than pressing Escape at it forever. Both the
         # prompt and a Confirm button have to be present, so an ordinary screen that happens to contain
         # the word "exit" is not mistaken for a dialog.
-        centre = self.find_boxes(screen, boundary=self.box.center)
+        centre = self.find_boxes(screen, boundary=self.box_of_screen(*CENTRE_DIALOG))
         if self.find_boxes(centre, match=LEAVE_PROMPT) and (confirm := self.find_boxes(centre, match=CONFIRM)):
             self.log_info('answering a leave-screen confirmation')
             self.click(confirm[0], after_sleep=2)
@@ -859,8 +964,9 @@ class BaseGlobalTask(BaseGfTask):
             Exception: The home screen was not reached, raised by the fallback.
         """
         self.parked = False
+        home_button = self.pick(HOME_BUTTON, ANDROID_HOME_BUTTON)
         for _ in range(HOME_BUTTON_PRESSES):
-            self.click_relative(*HOME_BUTTON, after_sleep=2)
+            self.click_relative(*home_button, after_sleep=2)
         # Polled by hand rather than with `wait_until`, which has no gap between checks and would spend
         # the whole window hammering OCR at a screen that cannot change until something is pressed.
         deadline = time.time() + HOME_BUTTON_TIME_OUT
@@ -913,6 +1019,7 @@ class BaseGlobalTask(BaseGfTask):
         self.info_set(SUMMARY, UNREAD)
         for key, _, _ in flows:
             self.info_set(key, WAITING if self.config.get(key) else DISABLED)
+        self.check_display()
         self.ensure_main(recheck_time=START_RECHECK, time_out=START_TIME_OUT)
         failed = []
         ended = Counter()
