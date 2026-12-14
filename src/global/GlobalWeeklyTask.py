@@ -30,8 +30,9 @@ REWARDS = re.compile(r'^Rewards$', re.I)
 PERIODIC_RETURNS = re.compile(r'Periodic', re.I)
 # How long to let the popup open on its own before going to the button for it. Covers the Peak Value screen
 # loading too, since the press that gets here does not sleep afterwards - the seconds it used to spend blind
-# are spent watching for the popup instead, which ends as soon as the popup is up rather than always.
-PERIODIC_POPUP_TIME_OUT = 8
+# are spent watching for the popup instead, which ends as soon as the popup is up rather than always. On the emulator it was readable 1.5s after
+# Proceed. A week where it already opened waits this out in full, so it is kept at a little over twice that.
+PERIODIC_POPUP_TIME_OUT = 4
 
 # The counts these flows show as rows on their single-flow tasks.
 ATTEMPTS_AT_START = 'Attempts used at start'
@@ -136,6 +137,8 @@ class GlobalWeeklyTask(BaseGlobalTask):
             self.wait_pop_up(time_out=5, count=2)
         else:
             self.log_info('The Periodic Returns popup is open but carries no Claim All.', notify=True)
+        # The popup covers the home button, so leaving it open wastes both presses and ends in backing out with Escape.
+        self.back(after_sleep=1)
         self.go_home()
 
     def open_periodic_returns(self):
