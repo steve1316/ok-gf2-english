@@ -28,7 +28,7 @@ Runs each enabled step in order, starting from the home screen. Every step is a 
 |---|---|
 | `Start Loop` | Opens the Dispatch Room and starts the in-game Loop automation, then waits for it to finish |
 | `Claim Free Packs` | Claims the shop supply boxes that are currently free |
-| `Run Event Supply` | Auto-battles the last Supply stage of each running event, spending as much Expenditure as it can |
+| `Run Event Supply` | First clears any uncleared Supply stages of each running event, then auto-battles the last one with the tickets left |
 | `Claim Boundary Push Rewards` | Collects the Breakthrough rewards under Commissions |
 | `Crew Deck` | Visits Tea Time at the coffee machine, Delicious Cuisine at the kitchen, and optionally waters the flower |
 
@@ -105,9 +105,10 @@ plainly there, that step is off for your resolution. The constants are `EVENT_BA
 ### Events split into parts
 
 Later events have no `Supply` button of their own. They divide into parts, one card each along the
-bottom of the event page, and the bot opens the highest-numbered part that is not marked
-`Not enabled`, then switches from the `Story` tab it lands on to `Supply`. Nothing needs setting for
-this - it is picked up from the page.
+bottom of the event page, and the bot opens a part's card, then switches from the `Story` tab it lands
+on to `Supply`. Every part that is not marked `Not enabled` and reads under 100% has its Supply stages
+first cleared, one ticket each. The auto battles then go to the highest-numbered part with a stage
+cleared. Nothing needs setting for this - it is picked up from the page.
 
 ---
 
@@ -162,7 +163,7 @@ They carry only the settings their own step reads - `Run Event Supply` keeps `Ev
 |---|---|
 | `Start Loop` | Starts the in-game Loop and waits for it to finish |
 | `Claim Free Packs` | Claims the shop supply boxes that are currently free |
-| `Run Event Supply` | Auto-battles the last Supply stage of each running event |
+| `Run Event Supply` | First clears uncleared Supply stages, then auto-battles the last one |
 | `Claim Boundary Push Rewards` | Collects the Breakthrough rewards under Commissions |
 | `Claim Peak Value Rewards` | Collects the Peak Value Assessment rewards |
 | `Crew Deck` | Makes the drink, cooks the dish, waters the flower |

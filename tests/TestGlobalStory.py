@@ -18,6 +18,7 @@ from src.config import config
 # `global` is a Python keyword, so `src/global/` is reached through importlib.
 story = importlib.import_module('src.global.GlobalStoryTask')
 daily = importlib.import_module('src.global.GlobalDailyTask')
+stages = importlib.import_module('src.global.StageMap')
 Task = story.GlobalStoryTask
 
 # How far apart the fake map's columns sit, as the real stages do at 1920 wide.
@@ -33,6 +34,7 @@ class FakeMap:
     walk_to_start = Task.walk_to_start
     open_stage_in_view = Task.open_stage_in_view
     play = Task.play
+    play_unplayed = Task.play_unplayed
     clear_from_spot = Task.clear_from_spot
     clear_supply = Task.clear_supply
     clear_side_stages = Task.clear_side_stages
@@ -65,6 +67,9 @@ class FakeMap:
         last = max(column for column, _, _ in self.stages.values())
         column = min(max(self.stages[name][0], 0), max(last - 2, 0))
         self.shift = SPOT_X - column * PITCH
+
+    def pick(self, pc, android):
+        return pc
 
     def stage_labels(self):
         boxes = [Box(column * PITCH + self.shift, 341 if side else 512, 104, 30, name=name) for name, (column, side, _) in self.stages.items()]
@@ -103,7 +108,7 @@ class FakeMap:
             if waiting := sorted((spec[0], other) for other, spec in self.stages.items() if spec[2] == 'locked'):
                 self.stages[waiting[0][1]][2] = 'open'
                 self.pull(waiting[0][1])
-        return story.Played(False, name)
+        return stages.Played(False, name)
 
     def read_title(self, boxes):
         return self.showing
@@ -173,7 +178,7 @@ class Screens:
             action = self.actions.pop(0)
             return action, action
 
-        with mock.patch.object(story, 'stage_action', scripted):
+        with mock.patch.object(stages, 'stage_action', scripted):
             try:
                 return self.play_stage()
             except StopIteration:
@@ -183,10 +188,10 @@ class Screens:
         self.clicks.append(box)
 
     def click_relative(self, x, y, **kwargs):
-        self.clicks.append('tap' if (x, y) == story.TAP_SPOT else 'at')
+        self.clicks.append('tap' if (x, y) == stages.TAP_SPOT else 'at')
 
     def find_boxes(self, *args, **kwargs):
-        return 'confirm' if kwargs.get('match') is story.CONFIRM else []
+        return 'confirm' if kwargs.get('match') is stages.CONFIRM else []
 
     def back(self):
         self.backs += 1
@@ -208,57 +213,42 @@ class Screens:
 
 
 class Card:
-    """Just enough of the task for `clear_part`, with every step noted."""
+    """Just enough of the task for `first_clear_supply`, on an event page with one finished and one unfinished part."""
 
-    clear_part = Task.clear_part
+    first_clear_supply = daily.GlobalDailyTask.first_clear_supply
+    width = 1920
 
-    def __init__(self, tickets, cards_up=(True,)):
+    def __init__(self, tickets):
         """Set up the event page.
 
         Args:
-            tickets: The event ticket count, or None when it cannot be read.
-            cards_up: Whether the part cards still show at each press on the part's card.
+            tickets: The event ticket count at each read, or None when it cannot be read.
         """
-        self.tickets, self.cards_up, self.calls = tickets, list(cards_up), []
-        self.box = mock.Mock()
-
-    def press_until(self, press, *args, **kwargs):
-        for _ in list(self.cards_up):
-            press()
-        return True
-
-    def read_part_band(self):
-        return [True] if self.cards_up.pop(0) else []
-
-    def click(self, box):
-        self.calls.append('press card')
+        self.tickets, self.calls = list(tickets), []
+        self.cards = [Box(x, y, w, 30, name=name) for x, y, w, name in ((300, 900, 90, 'Part 1'), (260, 980, 260, 'Story 100% Supply 100%'),
+                                                                         (900, 900, 90, 'Part 1.5'), (860, 980, 260, 'Story 100% Supply 20%'))]
 
     def event_tickets(self):
-        return self.tickets
+        return self.tickets.pop(0)
+
+    def read_part_band(self):
+        return self.cards
+
+    def click(self, box):
+        self.calls.append(box.name)
 
     def press_supply_tab(self):
-        self.calls.append('supply tab')
         return True
 
     def clear_supply(self, tickets):
         self.calls.append(f'supply {tickets}')
         return True
 
-    def clear_from_spot(self):
-        self.calls.append('story')
+    def go_home(self):
+        pass
+
+    def open_event(self, slot):
         return True
-
-    def clear_side_stages(self):
-        return True
-
-    def ocr(self, **kwargs):
-        return []
-
-    def box_of_screen(self, *args):
-        return None
-
-    def stars(self):
-        return None
 
     def log_info(self, *args, **kwargs):
         pass
@@ -347,7 +337,7 @@ class TestPlayStage(unittest.TestCase):
         unasked.run()
         self.assertEqual([], unasked.clicks)
         skipped = Screens(['skip', 'remind', 'map', 'map'])
-        self.assertEqual(story.Played(False, ''), skipped.run())
+        self.assertEqual(stages.Played(False, ''), skipped.run())
         self.assertEqual(['skip', 'remind', 'confirm'], skipped.clicks)
 
     def test_a_popup_is_not_taken_as_the_stage_having_run(self):
@@ -356,24 +346,14 @@ class TestPlayStage(unittest.TestCase):
         self.assertEqual(0, screens.backs)
 
 
-class TestClearPart(unittest.TestCase):
-    """The order one part is worked in."""
+class TestFirstClear(unittest.TestCase):
+    """Where event tickets go before the auto battles."""
 
-    def clear(self, card, supply):
-        """Run `clear_part` on a part whose Story is done.
-
-        Args:
-            card: The `Card` standing in for the task.
-            supply: The card's Supply percentage.
-
-        Returns:
-            The steps taken.
-        """
-        card.clear_part(1, story.Part(1.5, 'link', 100, supply), {})
-        return card.calls
-
-    def test_an_unreadable_ticket_count_leaves_supply_alone(self):
-        self.assertEqual(['press card'], self.clear(Card(None), 0))
+    def test_only_an_unfinished_part_gets_tickets(self):
+        for tickets, wanted in (([None], []), ([0], []), ([6, 1], ['Story 100% Supply 20%', 'supply 6'])):
+            card = Card(tickets)
+            self.assertTrue(card.first_clear_supply(1))
+            self.assertEqual(wanted, card.calls, tickets)
 
 
 class TestEventPage(unittest.TestCase):
@@ -401,19 +381,22 @@ class TestFrames(TaskTestCase):
         got = {}
         for name in wanted:
             self.set_image(f'tests/images/story_{name}.jpg')
-            got[name] = story.stage_action(self.task.ocr(), self.task.width, self.task.height)[0]
+            got[name] = stages.stage_action(self.task.ocr(), self.task.width, self.task.height)[0]
         self.assertEqual(wanted, got)
+        # A locked panel has no button, and its message is what says it is up, on the half of the screen the walk reads.
+        self.set_image('tests/images/story_panel_locked.jpg')
+        self.assertTrue(self.task.find_boxes(self.task.ocr(box=self.task.box.right), match=stages.STAGE_PANEL))
 
     def test_a_skip_read_as_one_bar_is_clicked_on_its_skip_word(self):
         self.set_image('tests/images/story_dialogue_merged_skip.jpg')
-        box = story.stage_action(self.task.ocr(), self.task.width, self.task.height)[1]
+        box = stages.stage_action(self.task.ocr(), self.task.width, self.task.height)[1]
         self.assertEqual('Skip', box.name)
         self.assertGreater(box.x, 0.79 * self.task.width)
 
     def test_the_close_x_is_found_only_on_the_tutorial_popup(self):
         for name, shown in (('tutorial_popup', True), ('mission_line', False), ('battle_hud', False), ('deploy', False), ('loading', False)):
             self.set_image(f'tests/images/story_{name}.jpg')
-            self.assertEqual(shown, story.close_cross(self.task.frame), name)
+            self.assertEqual(shown, stages.close_cross(self.task.frame), name)
 
     def test_cleared_and_locked_stages_are_told_apart(self):
         self.set_image('tests/images/story_tree_side_open.jpg')

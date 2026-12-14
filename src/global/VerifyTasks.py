@@ -189,6 +189,7 @@ class _SingleFlow:
         """
         for row, value in ((LOG, UNREAD), (RESULT, WAITING), *((label, UNREAD) for label in self.counts)):
             self.info_set(row, value)
+        self.check_display()
         self.ensure_main(recheck_time=START_RECHECK, time_out=START_TIME_OUT)
         self.run_flow(self.name, self.flow, row=RESULT)
         # A flow that stopped early may have parked on a screen for a flow behind it, and here there is none.
@@ -274,12 +275,12 @@ class RunWishlist(_SingleDailyFlow):
 
 
 class RunEventSupply(_SingleDailyFlow):
-    """Auto-battles the last Supply stage of the current event. Spends Expenditure."""
+    """First clears the current event's Supply stages, then auto-battles the last one. Spends Expenditure."""
 
     flow = 'run_event_supply'
     counts = (EVENTS_RUN,)
     icon_name = 'event-supply'
-    summary = 'Auto-battles the last Supply stage of each running event.'
+    summary = 'First clears uncleared Supply stages, then auto-battles the last one.'
 
 
 class RunBoundaryPush(_SingleDailyFlow):

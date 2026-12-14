@@ -354,6 +354,18 @@ class TestReverseWalk(unittest.TestCase):
         self.assertEqual((keys, times), self.reverse_walk(*self.reverse_walk(keys, times)))
 
 
+class _OnPC:
+    """The emulator checks a stand-in needs, answered as the PC client."""
+
+    pick = BaseGlobalTask.pick
+
+    def is_adb(self):
+        return False
+
+    def check_display(self):
+        pass
+
+
 class _CardScreen:
     """A stand-in for a task, showing `click_card_button` a fixed screen and recording what it clicks.
 
@@ -405,7 +417,7 @@ class TestCardButtonSelection(unittest.TestCase):
         self.assertEqual([], screen.clicked)
 
 
-class _Activity:
+class _Activity(_OnPC):
     """A stand-in for the daily task, scripted with when the scene appears rather than with what each look returns.
 
     Borrows the real `finish_activity` and `skip_scene` for the same reason `_CardScreen` borrows its method - the harness is a process-wide singleton and
@@ -1041,7 +1053,7 @@ class TestGoHomePolling(unittest.TestCase):
         clock = {'now': 0.0}
         task = types.SimpleNamespace(info_set=mock.Mock(), click_relative=mock.Mock(), log_info=mock.Mock(),
                                      ensure_main=mock.Mock(), is_main=is_main,
-                                     sleep=mock.Mock(side_effect=lambda seconds: clock.__setitem__('now', clock['now'] + seconds)))
+                                     sleep=mock.Mock(side_effect=lambda seconds: clock.__setitem__('now', clock['now'] + seconds)), pick=_OnPC().pick)
         with mock.patch.object(base.time, 'time', lambda: clock['now']):
             base.BaseGlobalTask.go_home(task)
         return task, looks
@@ -1311,7 +1323,7 @@ class TestDailyCounter(unittest.TestCase):
         self.assertIsNone(self.parse('Tea Time'))
 
 
-class _Deck:
+class _Deck(_OnPC):
     """A stand-in for the daily task holding one captured frame, so the icon regions can be read off a real Crew Deck."""
 
     read_activity_buffs = GlobalDailyTask.read_activity_buffs
@@ -1508,7 +1520,7 @@ class TestCrewDeckTrips(unittest.TestCase):
         self.assertEqual(1, task.reads, 'the icons are read once for the run, not once per entry')
 
 
-class _Flower:
+class _Flower(_OnPC):
     """A stand-in for the daily task showing a scripted flower screen, recording what the watering flow clicks.
 
     Borrows the real methods the way the other Crew Deck harnesses do, since nothing here needs a live executor - the flow only reads one counter, clicks one
@@ -1569,7 +1581,7 @@ class _Flower:
         return Box(1500, 540, 100, 40, name='Water')
 
 
-class _Shop:
+class _Shop(_OnPC):
     """A stand-in for the daily task on the shop's tab strip, recording which tabs get opened."""
 
     shopping = GlobalDailyTask.shopping
@@ -2229,7 +2241,7 @@ ISOLATION_FLOWS = (
 )
 
 
-class _Flows:
+class _Flows(_OnPC):
     """A stand-in task for `run_flows`, scripted with which flows raise, which park, and which toggles are off."""
 
     leave_parked_screen = BaseGlobalTask.leave_parked_screen
@@ -2716,7 +2728,7 @@ class TestBossFight(unittest.TestCase):
         self.assertTrue(screen.went_home)
 
 
-class _AutoBattles:
+class _AutoBattles(_OnPC):
     """A stand-in for the base task, scripted with how far the Auto Mode dialog gets."""
 
     def __init__(self, has_auto=True, has_dialog=True, has_confirm=True, battles_end=True):
@@ -2729,6 +2741,9 @@ class _AutoBattles:
         self.poll_time_out = None
         self.pop_up_time_out = None
         self.box = types.SimpleNamespace(bottom_right=None, center=None)
+
+    def box_of_screen(self, *args):
+        return None
 
     def run_auto_battles(self, time_out):
         base = importlib.import_module('src.global.BaseGlobalTask')

@@ -2,7 +2,7 @@ import importlib
 
 from ok import ConfigOption, Logger
 from ok.util.file import get_relative_path, read_json_file
-from src import info_table, link_colour, row_locks, start_lock, task_tabs
+from src import devices, info_table, link_colour, row_locks, start_lock, task_tabs
 from src.task_icons import ORANGE, TEAL, two_tone
 
 logger = Logger.get_logger(__name__)
@@ -199,6 +199,7 @@ def apply_region(config):
         _hide_tasks(GLOBAL_TASKS)
         return
     _hide_tasks(cn_tasks)
+    devices.apply(config)
     _move_diagnosis_to_checks()
     task_tabs.apply(GLOBAL_CHECKS_GROUP)
     info_table.apply()
