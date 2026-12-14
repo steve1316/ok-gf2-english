@@ -188,8 +188,9 @@ def stage_action(boxes, width, height):
         return 'remind', found
     if found := find(COMBAT_START):
         return 'combat', found
+    panel = find(STAGE_PANEL, BOTTOM_RIGHT)
     confirm = find(CONFIRM_BUTTON, BOTTOM_RIGHT)
-    if confirm and find(OBJECTIVES):
+    if confirm and not panel and find(OBJECTIVES):
         return 'confirm', confirm
     if found := find(COMPLETED):
         return 'completed', found
@@ -197,9 +198,10 @@ def stage_action(boxes, width, height):
         return 'popup', found
     if found := find(BATTLE_TURN, TURN_BAND):
         return 'battle', found
-    # The button is what says a stage's panel is up.
-    if found := find(STAGE_BUTTON, BOTTOM_RIGHT):
-        return 'press', found
+    if panel:
+        # A locked stage's panel has its message and no button.
+        button = find(STAGE_BUTTON, BOTTOM_RIGHT)
+        return ('press', button) if button else ('wait', None)
     if found := find(MAP_TITLE, MAP_TITLE_BAND):
         return 'map', found
     return 'wait', None
