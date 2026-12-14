@@ -180,9 +180,7 @@ LOOP_PROMPT = re.compile(r'start the Loop', re.I)
 LOOP_TIME_OUT = 1200
 LOOP_POLL_INTERVAL = 5
 
-# Shop. Each supply box carries its price where a button would be - the claimable ones read "Free".
-# Matching on the price rather than on a box name covers the daily and the weekly box without hardcoding
-# either, and a box on cooldown shows a timer instead, so it simply stops matching once claimed.
+# Shop. The word the free box's dialog shows where a paid one shows its price.
 FREE = re.compile(r'^Free$', re.I)
 PURCHASE = re.compile(r'Purchase', re.I)
 
@@ -196,6 +194,9 @@ QUALITY_SELECTION = re.compile(r'Quality', re.I)
 # tab labels unpredictably and neither word appears in another tab or in the category list. Regular is cut to
 # its stem because a live read returned the tab as "Regul", which left the daily box unclaimed without a word.
 FREE_BOX_TABS = (re.compile(r'Treasured', re.I), re.compile(r'Regul', re.I))
+# The always-free box on each of those tabs, in the same order. The cards are clicked by name because an emulator draws them large enough that the
+# Weekly box's "Free" sits below the screen while its name does not.
+FREE_BOX_NAMES = (re.compile(r'Weekly ?Joy ?Supply', re.I), re.compile(r'Daily ?Supply ?Box', re.I))
 
 # The card grid - everything right of the category sidebar and below the tab strip. Which card is the free
 # one moves from tab to tab, so the whole grid is read rather than a measured corner. Reading only the
@@ -256,10 +257,8 @@ PRICE = re.compile(r'[$€£¥]|(?<![\d.])\d{1,4}\.\d{2}(?!\d)')
 # dialog, including the featured item's price and its own Purchase button, and reading those as if they
 # belonged to the dialog is what made an earlier version refuse a genuinely free box as costing $9.99.
 DIALOG_BAND = (0.14, 0.13, 0.86, 0.84)
-
-# Upper bound on free boxes to claim in one run. The loop normally ends when nothing reads Free any
-# more. This only stops it spinning if a dialog ever leaves "Free" on screen.
-MAX_FREE_BOXES = 3
+# An emulator draws the same dialog larger. Its "Free" ends at x 0.89 and its buttons at y 0.875, both outside the band above.
+ANDROID_DIALOG_BAND = (0.06, 0.06, 0.94, 0.90)
 
 # Regular Commissions -> Boundary Push, which lists Breakthrough and Phase Clash as stacked cards. Only
 # Breakthrough is wanted, and both cards carry an identical Proceed button, so the card is picked by
@@ -933,7 +932,7 @@ class GlobalDailyTask(StageMap):
         # no category, so it says the category is open rather than merely pressed.
         if self.press_until(lambda: self.click_ocr_word(QUALITY_SELECTION, box=self.box.left, time_out=SCREEN_SETTLE_TIME_OUT),
                             list(FREE_BOX_TABS), box=self.box.top, what='Quality Selection'):
-            for tab in FREE_BOX_TABS:
+            for tab, name in zip(FREE_BOX_TABS, FREE_BOX_NAMES):
                 found = self.wait_ocr(match=tab, box=self.box.top, time_out=5)
                 if not found:
                     self.log_info(f'Could not find the {tab.pattern} tab, so its free box was not checked.')
@@ -941,12 +940,12 @@ class GlobalDailyTask(StageMap):
                 elif self.tab_has_badge(found[0], tab):
                     self.sleep(BUTTON_PAUSE)
                     self.click_box_by_match_position(found, tab, after_sleep=2)
-                    claimed += self.claim_free_boxes()
+                    claimed += self.claim_free_box(name)
         else:
             # Without the category this is on a page it does not recognise, and the page is still worth
             # reading before giving up - it is where the daily box used to be claimed from.
             self.log_info('Could not open the Quality Selection category, claiming from the page the shop is on instead.')
-            claimed += self.claim_free_boxes()
+            claimed += sum(self.claim_free_box(name) for name in FREE_BOX_NAMES)
         self.tally(BOXES_CLAIMED, claimed)
         self.log_info(f'claimed {claimed} free supply box(es)', notify=True)
         if self.config.get(WISHLIST_FLOW):
@@ -979,33 +978,23 @@ class GlobalDailyTask(StageMap):
             return False
         return True
 
-    def claim_free_boxes(self):
-        """Claim every free box on the page that is open.
+    def claim_free_box(self, name):
+        """Claim one of the always-free supply boxes, found by its name.
+
+        Args:
+            name: Pattern for the box's name on its card, one of `FREE_BOX_NAMES`.
 
         Returns:
-            How many boxes were claimed.
+            True when the box was claimed, False when its card was not found or the purchase did not go through.
         """
-        claimed = 0
-        for _ in range(MAX_FREE_BOXES):
-            if not self.claim_free_box():
-                break
-            claimed += 1
-        return claimed
-
-    def claim_free_box(self):
-        """Claim one supply box priced Free, if there is one.
-
-        Returns:
-            True when a box was claimed, False when none was free or the purchase did not go through.
-        """
-        free = self.wait_ocr(match=FREE, box=self.box_of_screen(*CARD_GRID), time_out=3)
-        if not free:
+        card = self.wait_ocr(match=name, box=self.box_of_screen(*CARD_GRID), time_out=3)
+        if not card:
             return False
-        self.click(free[0], after_sleep=1.5)
-        # Re-read the dialog before committing. Clicking Free is not proof that a free item is what
+        self.click(card[0], after_sleep=1.5)
+        # Read the dialog before committing. The card's name is not proof that a free item is what
         # ended up open, so this asks the dialog itself: it has to say Free, and it has to show no price.
         # Both, so that neither a missing label nor an unreadable price is enough to authorise a spend.
-        opened = self.ocr(box=self.box_of_screen(*DIALOG_BAND), log=True)
+        opened = self.ocr(box=self.box_of_screen(*self.pick(DIALOG_BAND, ANDROID_DIALOG_BAND)), log=True)
         if priced := self.find_boxes(opened, match=PRICE):
             self.log_info(f'the open item costs {priced[0].name}, backing out without buying', notify=True)
             self.back(after_sleep=1)
@@ -1036,7 +1025,7 @@ class GlobalDailyTask(StageMap):
         Returns:
             True when a dialog was closed.
         """
-        dialog = self.ocr(box=self.box_of_screen(*DIALOG_BAND), log=True)
+        dialog = self.ocr(box=self.box_of_screen(*self.pick(DIALOG_BAND, ANDROID_DIALOG_BAND)), log=True)
         priced = self.find_boxes(dialog, match=PRICE)
         cancel = self.find_boxes(dialog, match=CANCEL)
         if not (priced and cancel):
