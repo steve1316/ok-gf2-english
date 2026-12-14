@@ -43,7 +43,8 @@ LOADING = re.compile(r'Loading|\d{1,3}\s*%', re.I)
 PROCEED = re.compile(r'Proceed', re.I)
 # Collects everything a reward screen is holding. Used by both task modules, which had drifted to two
 # patterns - the looser of the two also matched a bare Claim, which is a different button on some screens.
-CLAIM_ALL = re.compile(r'Claim All', re.I)
+# Either l may come back as an I or a 1. On the emulator OCR reads this button as "Claim AlI" on most frames.
+CLAIM_ALL = re.compile(r'Claim A[li1]{2}', re.I)
 DO_NOT_REMIND = re.compile(r'not remind|remind me', re.I)
 
 # The game's own Auto Mode, which plays a mode's remaining attempts out by itself. The event Supply stages and
