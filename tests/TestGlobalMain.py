@@ -99,6 +99,12 @@ class TestGlobalMain(TaskTestCase):
         self.assertTrue(any(re.search('Recruitment', n, re.I) for n in names), f'expected English text, got {names}')
         self.assertFalse(any('招募' in n for n in names), f'text was translated into Chinese: {names}')
 
+    def test_the_loop_summary_is_seen_when_its_title_is_split(self):
+        """An emulator run waited out all 20 minutes on this screen because OCR read the title as "Loop" and "ended"."""
+        daily = importlib.import_module('src.global.GlobalDailyTask')
+        self.set_image('tests/images/android_loop_ended.jpg')
+        self.assertTrue(self.task.ocr(box=self.task.box.top, match=daily.LOOP_ENDED))
+
     def test_the_last_stage_on_a_real_supply_map_is_the_one_picked(self):
         """Iliad Part 1's Supply map, captured by the flow check that ran KF-1-4 because KF-1-5 never read whole live."""
         daily = importlib.import_module('src.global.GlobalDailyTask')
