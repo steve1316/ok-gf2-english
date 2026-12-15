@@ -171,7 +171,8 @@ LOOP_ICON = (0.213, 0.896)
 ANDROID_LOOP_ICON = (0.267, 0.870)
 LOOP_SCREEN = re.compile(r'Dispatch Room|Start\s*Loop', re.I)
 START_LOOP = re.compile(r'Start\s*Loop', re.I)
-LOOP_ENDED = re.compile(r'Loop\s*ended', re.I)
+# The second half is for an emulator, where OCR splits the title into "Loop" and "ended". That half has to be the whole line, so a longer one holding the word cannot match.
+LOOP_ENDED = re.compile(r'Loop\s*ended|^\W*ended\W*$', re.I)
 # The client asks before starting until its "Don't show this again" box has been ticked.
 LOOP_PROMPT = re.compile(r'start the Loop', re.I)
 
