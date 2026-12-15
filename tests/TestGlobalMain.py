@@ -2671,6 +2671,9 @@ class _PeakValueFlow(_WeeklyFlow):
     def wait_pop_up(self, time_out=15, count=100):
         pass
 
+    def back(self, after_sleep=0):
+        self.actions.append('close popup')
+
 
 class TestPeakValueFlow(unittest.TestCase):
     """Where the flow leaves the screen, as opposed to how it reaches the rewards."""
@@ -2678,7 +2681,7 @@ class TestPeakValueFlow(unittest.TestCase):
     def test_rewards_waiting_are_claimed_and_the_run_goes_home(self):
         screen = _PeakValueFlow(rewards=(0, 35))
         screen.claim_peak_value()
-        self.assertEqual(['mode', 'proceed', 'returns', 'claim all'], screen.actions)
+        self.assertEqual(['mode', 'proceed', 'returns', 'claim all', 'close popup'], screen.actions)
         self.assertTrue(screen.went_home)
 
 
