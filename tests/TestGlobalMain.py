@@ -125,17 +125,24 @@ class TestGlobalMain(TaskTestCase):
     def test_a_locked_part_card_is_not_taken_for_the_supply_button(self):
         """Iliad's locked Part 1.5 card reads "Story 0% Supply 0%" right where older events kept a bare Supply button.
 
-        Both frames are the Iliad page with only Part 1 open. The release run pressed the locked card three times and gave up.
+        The first two frames are the Iliad page with only Part 1 open. The release run pressed the locked card three times and gave up. On the emulator
+        frame OCR read Part 1.5's link as "Supply" apart from its "100%", and the run took that for the older layout's button and never opened the card.
         """
         daily = importlib.import_module('src.global.GlobalDailyTask')
         self.set_image('tests/images/event_parts_supply_100.jpg')
-        entry = self.task.supply_entry()
-        self.assertIsNotNone(entry)
+        entry, on_card = self.task.supply_entry()
         self.assertLess(entry.x, self.task.width / 2, f'should open Part 1, got {entry.name!r} at {entry.x}')
-        self.assertFalse(daily.SUPPLY.search(entry.name), f'should open a card, not press {entry.name!r} as the Supply button')
+        self.assertTrue(on_card, f'should open a card, not press {entry.name!r} as the Supply button')
         # Part 1 has nothing cleared here, so there is nothing to open at all, and least of all the locked card.
         self.set_image('tests/images/event_parts_locked_part_right.jpg')
         self.assertIsNone(self.task.supply_entry())
+        self.set_image('tests/images/android_event_parts_split_supply.png')
+        entry, on_card = self.task.supply_entry()
+        self.assertGreater(entry.x, self.task.width / 2, f'should open Part 1.5, got {entry.name!r} at {entry.x}')
+        self.assertTrue(on_card, f'should open a card, not press {entry.name!r} as the Supply button')
+        # Part 1.5 is finished, which its split "100%" still has to say, or the first clear walks its map again for nothing.
+        cards = self.task.read_part_band()
+        self.assertEqual([], daily.uncleared_supply_links(cards, self.task.width))
 
     def press(self, method, found, **kwargs):
         """Run one press with the reads and the input stubbed out.
@@ -798,6 +805,9 @@ class TestSuppliesLink(unittest.TestCase):
         """A `Supply 0%` card has no stage that offers Auto, so the part behind it is the one to run."""
         later = [self.text(self.RIGHT_CARD, 'Chiral Redundancy - Part 2'), self.text(self.RIGHT_CARD, 'Supplies 0%')]
         self.assertEqual(self.LEFT_CARD, self.pick(self.card(self.LEFT_CARD, 1) + later).x)
+        # The same card with OCR reading the percentage as a box of its own, the way the emulator read Iliad's "Supply" and "100%".
+        split = later[:1] + [self.text(self.RIGHT_CARD, 'Supplies'), Box(self.RIGHT_CARD + 196, 902, 40, 30, name='0%')]
+        self.assertEqual(self.LEFT_CARD, self.pick(self.card(self.LEFT_CARD, 1) + split).x)
 
 
 class _EventPage:
@@ -829,10 +839,10 @@ class _EventPage:
         return None
 
     def wait_until(self, condition, time_out=0):
-        """Stand in for the landing page read. A part card reads "Supplies", the older layout's button reads "Supply"."""
+        """Stand in for the landing page read, as `supply_entry` answers it: the box and whether it is a part card's link."""
         if not self.entry_found:
             return None
-        return Box(433, 954, 120, 30, name='Supplies 0%' if self.parts else 'Supply')
+        return Box(433, 954, 120, 30, name='Supplies 0%' if self.parts else 'Supply'), self.parts
 
     def click(self, box, **kwargs):
         self.card_clicks += 1
