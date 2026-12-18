@@ -52,11 +52,16 @@ PART_BAND = (0.0, 0.72, 1.0, 1.0)
 # A part card's link. Chiral Redundancy wrote "Supplies 0%" and Iliad writes "Supply 0%/100%".
 SUPPLY_LINK = re.compile(r'Suppl(?:y|ies)', re.I)
 NOT_ENABLED = re.compile(r'Not\s*enabled', re.I)
-# A card with nothing cleared has no stage that offers Auto, so there is nothing on its map to run. When OCR reads the percentage apart from
-# the link this does not match, and the card is kept rather than dropped.
+# A card with nothing cleared has no stage that offers Auto, so there is nothing on its map to run. A percentage OCR could not read at all
+# does not match, and the card is kept rather than dropped.
 SUPPLY_UNTOUCHED = re.compile(r'Suppl(?:y|ies)\s*0\s*%', re.I)
-# A card with every stage cleared. A percentage read apart from its link does not match, and the card is looked into.
+# A card with every stage cleared. A percentage OCR could not read at all does not match, and the card is looked into.
 SUPPLY_DONE = re.compile(r'Suppl(?:y|ies)\s*100\s*%', re.I)
+# A percentage OCR read as a box of its own, apart from the link it belongs to. The emulator read Iliad's "Supply 100%" as "Supply" and "100%".
+PERCENT_PIECE = re.compile(r'^\d+\s*%$')
+# How far from a link's right edge its stray percentage may start, as a fraction of frame width. The emulator's "100%" started 6 pixels
+# inside the end of "Supply", and the next link on a card sits well over 100 pixels away.
+PERCENT_GAP = 0.02
 # Parts come in halves too, and Iliad's `Part 1.5` is a later part than `Part 1`.
 PART_NUMBER = re.compile(r'Part\s*(\d+(?:\.\d+)?)', re.I)
 # How far across one column of cards its text may spread, as a fraction of frame width. Chiral's two cards
@@ -710,6 +715,30 @@ def names_a_part(boxes):
     return bool(part_titles(boxes))
 
 
+def with_percent(link, boxes, width):
+    """Put back the percentage OCR read apart from a part card's link, so the checks on the link's text still see it.
+
+    Args:
+        link: A card's link Box, such as "Supply".
+        boxes: What OCR read across the part cards.
+        width: Frame width in pixels, for measuring how far apart two boxes are.
+
+    Returns:
+        A Box at the link's own place reading both, such as "Supply 100%". The link itself when it already has one or none sits beside it.
+    """
+    if link.name.rstrip().endswith('%'):
+        return link
+    end = link.x + link.width
+    pieces = [
+        box for box in boxes
+        if box.name and PERCENT_PIECE.match(box.name) and abs(box.y - link.y) < link.height and abs(box.x - end) < width * PERCENT_GAP
+    ]
+    piece = min(pieces, key=lambda box: abs(box.x - end), default=None)
+    if not piece:
+        return link
+    return Box(link.x, link.y, link.width, link.height, confidence=link.confidence, name=f'{link.name} {piece.name}')
+
+
 def open_part_links(boxes, width, pattern):
     """Find the mode links on every open part card of an event page that splits its modes into parts.
 
@@ -742,7 +771,7 @@ def open_part_links(boxes, width, pattern):
 
     locked = find_boxes_by_name(boxes, NOT_ENABLED)
     return [
-        (part_of(link), link)
+        (part_of(link), with_percent(link, boxes, width))
         for link in find_boxes_by_name(boxes, pattern)
         if not any(near(lock, link) and title_of(lock) is title_of(link) for lock in locked)
     ]
