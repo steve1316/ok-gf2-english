@@ -1347,12 +1347,13 @@ class GlobalDailyTask(StageMap):
         Returns:
             True once the Supply map is up, False when neither layout was recognised.
         """
-        entry = self.wait_until(self.supply_entry, time_out=SCREEN_SETTLE_TIME_OUT)
-        if not entry:
+        found = self.wait_until(self.supply_entry, time_out=SCREEN_SETTLE_TIME_OUT)
+        if not found:
             return False
-        # Which layout was found is written on the box. A card's link always carries its percentage, which the
-        # anchored `SUPPLY` will not match.
-        if not SUPPLY.search(entry.name):
+        # Asked of `supply_entry` rather than read off the box. OCR can split a card's link from its percentage, and the bare "Supply" left over looks
+        # just like the older layout's button.
+        entry, on_card = found
+        if on_card:
             self.log_info(f'this event splits into parts, opening {entry.name!r}')
             # No sleep: the press below waits for the tab strip this brings up.
             self.click(entry)
@@ -1376,15 +1377,16 @@ class GlobalDailyTask(StageMap):
         log with the same screen twenty times over. The frame is saved once by the caller when none of the passes found anything.
 
         Returns:
-            The Box to click, or None when neither layout was recognised.
+            `(Box to click, whether it is a part card's link)`, or None when neither layout was recognised.
         """
         boxes = self.ocr(box=self.box.bottom)
         cards = self.find_boxes(boxes, boundary=self.box_of_screen(*PART_BAND))
         # A page of part cards has no button of its own, so a bare "Supply" that OCR broke off one of them is
         # left to the card picker. Otherwise this is the same pattern and corner the older layout always used.
         if not names_a_part(cards) and (direct := self.find_boxes(boxes, match=SUPPLY, boundary=self.box.bottom_right)):
-            return direct[0]
-        return pick_supplies_link(cards, self.width)
+            return direct[0], False
+        link = pick_supplies_link(cards, self.width)
+        return (link, True) if link else None
 
     def auto_is_live(self, button):
         """Whether a stage panel's `Auto` can be pressed, which only a cleared stage's can.
