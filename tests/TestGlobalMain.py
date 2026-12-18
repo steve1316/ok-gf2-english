@@ -135,7 +135,7 @@ class TestGlobalMain(TaskTestCase):
         # Part 1 has nothing cleared here, so there is nothing to open at all, and least of all the locked card.
         self.set_image('tests/images/event_parts_locked_part_right.jpg')
         self.assertIsNone(self.task.supply_entry())
-        self.set_image('tests/images/android_event_parts_split_supply.jpg')
+        self.set_image('tests/images/android_event_parts_split_supply.png')
         entry, on_card = self.task.supply_entry()
         self.assertGreater(entry.x, self.task.width / 2, f'should open Part 1.5, got {entry.name!r} at {entry.x}')
         self.assertTrue(on_card, f'should open a card, not press {entry.name!r} as the Supply button')
