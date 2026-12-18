@@ -729,14 +729,10 @@ def with_percent(link, boxes, width):
     if link.name.rstrip().endswith('%'):
         return link
     end = link.x + link.width
-    pieces = [
-        box for box in boxes
-        if box.name and PERCENT_PIECE.match(box.name) and abs(box.y - link.y) < link.height and abs(box.x - end) < width * PERCENT_GAP
-    ]
-    piece = min(pieces, key=lambda box: abs(box.x - end), default=None)
-    if not piece:
-        return link
-    return Box(link.x, link.y, link.width, link.height, confidence=link.confidence, name=f'{link.name} {piece.name}')
+    piece = min(
+        (box for box in boxes if box.name and PERCENT_PIECE.match(box.name) and abs(box.y - link.y) < link.height and abs(box.x - end) < width * PERCENT_GAP),
+        key=lambda box: abs(box.x - end), default=None)
+    return link.copy(name=f'{link.name} {piece.name}') if piece else link
 
 
 def open_part_links(boxes, width, pattern):
