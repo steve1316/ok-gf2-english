@@ -66,7 +66,9 @@ ALL_ON = {"邮件": True, "自动刷体力": True, "竞技场": True}
 
 class TestSummaryReport(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="okgf2_summary_test_"))
+        folder = tempfile.TemporaryDirectory(prefix="okgf2_summary_test_")
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
 
     def read_report(self, path):
         return path.read_text(encoding="utf-8")
