@@ -19,6 +19,7 @@ from .BaseGlobalTask import BaseGlobalTask
 from .BaseGlobalTask import CONFIRM
 from .BaseGlobalTask import CONFIRM_BUTTON
 from .BaseGlobalTask import DO_NOT_REMIND
+from .BaseGlobalTask import PAGE_DRAW_PAUSE
 from .BaseGlobalTask import POP_UPS
 from .BaseGlobalTask import PRESS_ATTEMPTS
 from .BaseGlobalTask import TAB_BADGE_COLOUR
@@ -358,28 +359,30 @@ class StageMap(BaseGlobalTask):
         self.log_info(f'the stage did not get back to its map within {EVENT_BATTLE_TIME_OUT}s')
         return None
 
-    def read_title(self, boxes):
+    def read_title(self, boxes=None):
         """Read a stage's name off its open panel.
 
         Args:
-            boxes: One OCR read of the whole frame.
+            boxes: One OCR read of the whole frame. None reads just the header, which is quicker.
 
         Returns:
             The name, or an empty string when none was read.
         """
         band = self.box_of_screen(*self.pick(STAGE_TITLE_BAND, ANDROID_STAGE_TITLE_BAND))
-        return ' '.join(box.name for box in self.find_boxes(boxes, boundary=band))
+        found = self.ocr(box=band) if boxes is None else self.find_boxes(boxes, boundary=band)
+        return ' '.join(box.name for box in found)
 
-    def open_panel(self, label):
+    def open_panel(self, label, pause=PAGE_DRAW_PAUSE):
         """Open a stage's panel, pressing again when a press does not take.
 
         Args:
             label: The stage's label Box.
+            pause: Seconds to let the panel draw once it is up.
 
         Returns:
             True once the panel is up.
         """
-        return self.press_until(lambda: self.click(label) or True, STAGE_PANEL, box=self.box.right, what=label.name)
+        return self.press_until(lambda: self.click(label) or True, STAGE_PANEL, box=self.box.right, pause=pause, what=label.name)
 
     def play_unplayed(self, stage, seen):
         """Open one stage and play it, refusing one that looks to have been played already.

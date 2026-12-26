@@ -34,6 +34,17 @@ SPOT_TOLERANCE = 0.05
 STAGE_PITCH = 0.24
 # How long that press gets to raise a panel. Nothing comes up where there is no stage.
 PITCH_PANEL_WAIT = 3
+# How long a panel the walk only reads a name off gets to draw, shorter than for one about to be pressed.
+WALK_PANEL_PAUSE = 0.5
+# An emulator's map does take a swipe. This drag, over the empty strip under the stages, moves it about two stages and leaves half the view shared.
+SWIPE_FROM = 0.68
+SWIPE_TO = 0.36
+SWIPE_HEIGHT = 0.78
+# How far a label can read from its last position and still not have moved, as a fraction of frame width.
+SWIPE_STILL = 0.03
+# The map glides on after a drag. It is read after this pause, then again until two reads agree, at most `SWIPE_LOOKS` more times.
+SWIPE_SETTLE = 1
+SWIPE_LOOKS = 5
 # How many stages a walk pulls across before giving up on finding the end. Part 1 has 24 along its main line alone.
 TREE_STEPS = 45
 # The counter bottom left of a map: stars on the Story map, which is what says how a battle went.
@@ -135,9 +146,9 @@ class GlobalStoryTask(_SingleDailyFlow):
     # Finding the stages to play
 
     def walk_tree(self, direction, labels=None):
-        """Move the map along by opening the outermost stage that way and closing it again, since a swipe does nothing on it.
+        """Move the map along. An emulator swipes. On PC a swipe does nothing, so the outermost stage that way is opened and closed again.
 
-        With no label read past the spot, the place where the next stage would sit is pressed. The end is reached when that raises no panel, or when
+        On PC with no label read past the spot, the place where the next stage would sit is pressed. The end is reached when that raises no panel, or when
         the stage pulled across is the one pulled across last time.
 
         Args:
@@ -152,22 +163,62 @@ class GlobalStoryTask(_SingleDailyFlow):
         if not labels:
             self.log_info('read no stage labels on the map')
             return None
+        if self.is_adb():
+            return self.swipe_tree(direction, labels)
         spot = STAGE_SPOT[0] * self.width
         beyond = [label for label in labels if (label.x + label.width / 2 - spot) * direction > self.width * STAGE_STEP]
         if beyond:
-            if not self.open_panel(beyond[-1] if direction > 0 else beyond[0]):
+            if not self.open_panel(beyond[-1] if direction > 0 else beyond[0], pause=WALK_PANEL_PAUSE):
                 return None
         else:
             self.click_relative(STAGE_SPOT[0] + direction * STAGE_PITCH, STAGE_SPOT[1])
             if not self.wait_ocr(match=STAGE_PANEL, box=self.box.right, time_out=PITCH_PANEL_WAIT):
                 return False
-        title = self.read_title(self.ocr())
+        title = self.read_title()
         self.back()
         self.sleep(1)
         if title and title == self.walked:
             return False
         self.walked = title
         return True
+
+    def swipe_tree(self, direction, labels):
+        """Drag an emulator's map along.
+
+        Args:
+            direction: -1 to walk left, 1 to walk right.
+            labels: The stage label Boxes on screen before the drag.
+
+        Returns:
+            True when the map was moved along, False when most labels stayed where they were, which is that end.
+        """
+        start, end = (SWIPE_FROM, SWIPE_TO) if direction > 0 else (SWIPE_TO, SWIPE_FROM)
+        self.swipe_relative(start, SWIPE_HEIGHT, end, SWIPE_HEIGHT, duration=1)
+        # `swipe_relative` has a settle time of its own, which an emulator does not wait out.
+        self.sleep(SWIPE_SETTLE)
+        self.next_frame()
+        after = self.stage_labels()
+        for _ in range(SWIPE_LOOKS):
+            self.next_frame()
+            previous, after = after, self.stage_labels()
+            if self.unmoved(previous, after):
+                break
+        return not self.unmoved(labels, after)
+
+    def unmoved(self, before, after):
+        """Tell whether the map sits where it did between two reads of its labels.
+
+        Args:
+            before: The stage label Boxes from the earlier read.
+            after: The stage label Boxes from the later read.
+
+        Returns:
+            True when most labels in `after` are where `before` had them.
+        """
+        # By name and place together, since a drag of two stages puts another label about where each one was.
+        still = [label for label in after
+                 if any(old.name == label.name and abs(old.x - label.x) <= self.width * SWIPE_STILL for old in before)]
+        return len(still) * 2 > len(after)
 
     def walk_to_start(self):
         """Walk the map to its left end.
@@ -230,22 +281,31 @@ class GlobalStoryTask(_SingleDailyFlow):
         return False
 
     def clear_side_stages(self):
-        """Walk the whole map and play every open stage off the main line, until none is left.
+        """Walk the map and play every open stage off the main line, until none is left.
+
+        The walk carries on from wherever a stage leaves the map. It goes back to the left end only on reaching the right one, and is done once a whole
+        pass from there finds nothing.
 
         Returns:
             True when none is left, False when the part has to stop.
         """
         seen = set()
         for _ in range(STAGE_LIMIT):
-            if not self.walk_to_start():
-                return False
-            self.walked = None
-            for _ in range(TREE_STEPS):
+            self.walked, from_start = None, False
+            # Room for the rest of this pass and then a whole one from the left end.
+            for _ in range(TREE_STEPS * 2):
                 labels = self.stage_labels()
                 if stage := self.open_stage_in_view(labels):
                     break
-                if not (moved := self.walk_tree(1, labels)):
-                    return moved is False
+                if moved := self.walk_tree(1, labels):
+                    continue
+                if moved is None:
+                    return False
+                if from_start:
+                    return True
+                if not self.walk_to_start():
+                    return False
+                self.walked, from_start = None, True
             else:
                 return False
             if not self.play(stage, seen):

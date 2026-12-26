@@ -71,6 +71,9 @@ class FakeMap:
     def pick(self, pc, android):
         return pc
 
+    def is_adb(self):
+        return False
+
     def stage_labels(self):
         boxes = [Box(column * PITCH + self.shift, 341 if side else 512, 104, 30, name=name) for name, (column, side, _) in self.stages.items()]
         return sorted((box for box in boxes if 58 < box.x < self.width and box.name not in self.unread), key=lambda box: box.x)
@@ -92,7 +95,7 @@ class FakeMap:
                 self.pull(name)
                 return
 
-    def open_panel(self, box):
+    def open_panel(self, box, **kwargs):
         self.opened.append(box.name)
         if box.name in self.stuck:
             return False
@@ -110,7 +113,7 @@ class FakeMap:
                 self.pull(waiting[0][1])
         return stages.Played(False, name)
 
-    def read_title(self, boxes):
+    def read_title(self, boxes=None):
         return self.showing
 
     def wait_ocr(self, match=None, **kwargs):
@@ -278,6 +281,14 @@ def supply_map():
 
 class TestWalk(unittest.TestCase):
     """Which stages get played on a fake map."""
+
+    def test_a_swiped_map_is_read_only_once_it_stops_gliding(self):
+        # Reading straight after a drag put a tap 166 pixels past `AE-2-4`, which gave up on the part.
+        reads = [[Box(x, 712, 112, 47, name='AE-2-4')] for x in (1395, 1300, 1229, 1229, 900)]
+        screen = mock.Mock(width=1920, stage_labels=lambda: reads.pop(0))
+        screen.unmoved = lambda before, after: Task.unmoved(screen, before, after)
+        self.assertTrue(Task.swipe_tree(screen, 1, [Box(1800, 712, 112, 47, name='AE-2-4')]))
+        self.assertEqual(1, len(reads), 'it stopped looking once two reads agreed, and not before')
 
     def test_the_main_line_then_the_side_stages_are_cleared(self):
         game = FakeMap(story_tree())
