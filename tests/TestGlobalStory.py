@@ -202,8 +202,11 @@ class Screens:
     def next_frame(self):
         pass
 
-    def ocr(self):
+    def ocr(self, **kwargs):
         return []
+
+    def box_of_screen(self, *args):
+        return None
 
     def sleep(self, seconds):
         pass
@@ -386,6 +389,19 @@ class TestFrames(TaskTestCase):
         # A locked panel has no button, and its message is what says it is up, on the half of the screen the walk reads.
         self.set_image('tests/images/story_panel_locked.jpg')
         self.assertTrue(self.task.find_boxes(self.task.ocr(box=self.task.box.right), match=stages.STAGE_PANEL))
+
+    def test_the_map_is_known_when_art_spoils_its_title(self):
+        # The whole-frame read of this Iliad Part 2 map gets `Sto` for its title, which left the stage loop tapping the sky.
+        self.set_image('tests/images/story_tree_title_glitch.jpg')
+        task, real, script = self.task, stages.stage_action, [('press', None), ('skip', None)]
+
+        def action(boxes, width, height):
+            return script.pop(0) if script else real(boxes, width, height)
+
+        with mock.patch.object(stages, 'stage_action', action), mock.patch.object(stages, 'EVENT_BATTLE_TIME_OUT', 5), \
+                mock.patch.multiple(task, click=mock.DEFAULT, click_relative=mock.DEFAULT, next_frame=mock.DEFAULT, sleep=mock.DEFAULT,
+                                    read_title=mock.Mock(return_value='')):
+            self.assertEqual(stages.Played(False, ''), task.play_stage())
 
     def test_a_skip_read_as_one_bar_is_clicked_on_its_skip_word(self):
         self.set_image('tests/images/story_dialogue_merged_skip.jpg')
