@@ -684,7 +684,7 @@ class TestActivityButtons(unittest.TestCase):
         base = importlib.import_module('src.global.BaseGlobalTask')
         return {
             'MAKE': daily.MAKE, 'NEXT': daily.NEXT, 'INVITE': daily.INVITE, 'MANAGE_FLOWER': daily.MANAGE_FLOWER, 'WATER': daily.WATER,
-            'CONFIRM': base.CONFIRM, 'SKIP': base.SKIP,
+            'CONFIRM': base.CONFIRM, 'SKIP': base.SKIP, 'CLAIM_ALL': base.CLAIM_ALL,
         }
 
     def test_nothing_the_flow_clicks_matches_to_battle(self):
@@ -1377,6 +1377,10 @@ class _Trips:
     walk_to_station = GlobalDailyTask.walk_to_station
     tally = lambda self, *args: None
 
+    def claim_recreation_points(self):
+        # The exits so far, since the claim has to come before the deck is left.
+        self.claims.append(self.exits)
+
     def __init__(self, lit=None, config=None, can_enter=True, opens=True, walkable=True, prompts=(), can_travel=True):
         self.lit = lit or {}
         self.config = config or dict(DECK_CONFIG)
@@ -1389,6 +1393,7 @@ class _Trips:
         self.travels = 0
         self.entries = 0
         self.exits = 0
+        self.claims = []
         self.reads = 0
         self.walked = []
         self.opened = []
@@ -1527,6 +1532,7 @@ class TestCrewDeckTrips(unittest.TestCase):
         self.assertEqual([], task.walked)
         self.assertEqual([], task.opened)
         self.assertEqual(1, task.exits, 'the deck still has to be left once')
+        self.assertEqual([0], task.claims, 'the rewards are claimed even with nothing to walk to, and from inside the deck')
 
     def test_no_buffs_up_walks_to_both_inside_one_entry(self):
         task = _Trips(lit={'Tea Time': False, 'Delicious Cuisine': False}, config={**DECK_CONFIG, 'Water Flower': False})
