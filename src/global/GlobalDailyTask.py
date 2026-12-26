@@ -306,6 +306,19 @@ MANAGE_FLOWER = re.compile(r'Manage\s*Flower|^Manage$', re.I)
 # Anchored, because the same screen carries "Can be collected after 1 day(s) of watering" along its bottom.
 WATER = re.compile(r'^Water$', re.I)
 
+# The gift banner in the flower screen's bottom left. With nothing to claim it counts down the days of watering left instead.
+PLANTING_CLAIMABLE = re.compile(r'Claimable\s*rewards', re.I)
+PLANTING_REWARDS = re.compile(r'Planting\s*rewards', re.I)
+# How far left of the banner's text the gift icon sits, as a fraction of frame width. Measured 53px on a 1920x1080 MuMu capture.
+PLANTING_ICON_OFFSET = 0.028
+ANDROID_PLANTING_CLOSE = (0.862, 0.105)
+
+# The bottom right button is titled Invite Doll either way. Its second line reads Tend flower once unlocked, and how many Bloom Points it needs until then.
+INVITE_DOLL = re.compile(r'Invite\s*Doll', re.I)
+TEND_FLOWER = re.compile(r'Tend\s*fl\s*ower', re.I)
+# How long the flower screen may take to come back from the watering animation and its reward popup.
+FLOWER_SETTLE_TIME_OUT = 15
+
 
 # Anchored, both of them. The cooking screen carries the words "Cannot Make Dishes" in its preview panel,
 # which an unanchored Make would match.
@@ -417,7 +430,7 @@ WALK_OPTIONS = (
 # until someone has actually moved it. The other two stations are always worth visiting and take no toggle.
 STATION_TOGGLES = (
     ('Water Flower', False,
-     'Waters the flower pot for its daily growth.\n'
+     'Waters the flower pot for its daily growth, claims its planting rewards, and has a Doll tend it once that unlocks.\n'
      'Move the pot to the Hangar Passage first - the walk is timed from there, and the bot will walk into empty space if the pot is still in the Armory Passage.'),
 )
 
@@ -1662,16 +1675,31 @@ class GlobalDailyTask(StageMap):
             if not self.enter_crew_deck():
                 self.log_info('Recreation Points: could not get back into the Crew Deck, not claiming.', notify=True)
                 return
-        if not self.press_until(open_popup, RECREATION_PROGRESS, what='Recreation Points'):
-            self.log_info('Recreation Points: the popup did not open, not claiming.', notify=True)
-            self.dump_screen('crew_deck_no_recreation_popup')
+        self.claim_from_popup(open_popup, RECREATION_PROGRESS, self.box.bottom_left, ANDROID_RECREATION_CLOSE,
+                              'Recreation Points', 'crew_deck_no_recreation_popup')
+
+    def claim_from_popup(self, open_popup, arrival, claim_box, android_close, label, shot):
+        """Open a rewards popup, press its Claim All, and close it again.
+
+        Args:
+            open_popup: Presses whatever opens the popup, and returns True.
+            arrival: Text that shows the popup is up.
+            claim_box: Where the popup draws Claim All.
+            android_close: The popup's X on an emulator, as fractions of the frame. PC closes it with Esc.
+            label: What is being claimed, for the log.
+            shot: The screenshot name for a popup that never opened.
+        """
+        if not self.press_until(open_popup, arrival, what=label):
+            self.log_info(f'{label}: the popup did not open, not claiming.', notify=True)
+            self.dump_screen(shot)
             return
-        if self.wait_click_ocr(match=CLAIM_ALL, box=self.box.bottom_left, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
+        if self.wait_click_ocr(match=CLAIM_ALL, box=claim_box, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
             self.wait_pop_up(time_out=5, count=2)
+            self.log_info(f'{label}: pressed Claim All.', notify=True)
         else:
-            self.log_info('Recreation Points: no Claim All button on the popup.')
+            self.log_info(f'{label}: no Claim All button on the popup.')
         if self.is_adb():
-            self.click(*ANDROID_RECREATION_CLOSE, after_sleep=1)
+            self.click(*android_close, after_sleep=1)
         else:
             self.back(after_sleep=1)
 
@@ -1942,8 +1970,46 @@ class GlobalDailyTask(StageMap):
         self.log_info('Water Flower: the flower screen did not close, so backing out of the deck will have to unwind it.', notify=True)
         return False
 
+    def claim_planting_rewards(self):
+        """Claim the flower's planting rewards when the gift banner says some are waiting, leaving the popup closed."""
+        banner = self.ocr(box=self.box.bottom_left, match=PLANTING_CLAIMABLE)
+        if not banner:
+            return
+
+        def open_popup():
+            self.click((banner[0].x / self.width) - PLANTING_ICON_OFFSET, (banner[0].y + banner[0].height / 2) / self.height)
+            return True
+
+        self.claim_from_popup(open_popup, PLANTING_REWARDS, self.box.bottom_right, ANDROID_PLANTING_CLOSE,
+                              'Planting rewards', 'crew_deck_Water_Flower_no_rewards_popup')
+
+    def tend_flower(self):
+        """Have a Doll tend the flower when the button is unlocked, and skip the conversation that follows."""
+        corner = self.box.bottom_right
+        # Watering covers the screen with an animation and sometimes Items Obtained, so the button is waited back first.
+        self.wait_until(lambda: self.ocr(box=corner, match=INVITE_DOLL), post_action=lambda: self.wait_pop_up(time_out=5, count=1),
+                        time_out=FLOWER_SETTLE_TIME_OUT)
+        # One read is enough on a settled screen, so a locked button costs no wait.
+        unlocked = self.ocr(box=corner, match=TEND_FLOWER)
+        if not unlocked:
+            self.log_info('Water Flower: tending the flower is not unlocked.')
+            return
+        self.sleep(BUTTON_PAUSE)
+        self.click(unlocked[0], after_sleep=2)
+        if not self.wait_click_ocr(match=CONFIRM_BUTTON, box=corner, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
+            self.log_info('Water Flower: no Confirm button to invite a Doll.', notify=True)
+            self.dump_screen('crew_deck_Water_Flower_no_confirm')
+            return
+        self.wait_ocr(match=SKIP, box=self.box.top_right, time_out=ACTIVITY_START_TIME_OUT)
+        if not self.skip_scene('Water Flower'):
+            self.log_info('Water Flower: invited a Doll, but no conversation to skip appeared.', notify=True)
+            self.dump_screen('crew_deck_Water_Flower_no_skip')
+            return
+        self.wait_pop_up(time_out=5, count=2)
+        self.log_info('Water Flower: a Doll tended the flower.', notify=True)
+
     def water_flower(self):
-        """Water the flower once, unless today's watering has already been used.
+        """Claim any planting rewards, water the flower unless today's watering is used, then have a Doll tend it if that is unlocked.
 
         The flower grows on a daily count rather than granting a buff, so nothing at the deck entrance says whether this has been done - the counter under
         the Water button is the only thing that does, and it sits behind the walk.
@@ -1953,6 +2019,7 @@ class GlobalDailyTask(StageMap):
         """
         counter = self.box_of_screen(*self.pick(WATER_COUNTER_BAND, ANDROID_WATER_COUNTER_BAND))
         button = self.box_of_screen(*self.pick(WATER_BUTTON_BAND, ANDROID_WATER_BUTTON_BAND))
+        self.claim_planting_rewards()
         if self.uses_left(counter, 'Water button') == 0:
             self.log_info('Water Flower: already watered today, so nothing to do.', notify=True)
             watered = True
@@ -1962,6 +2029,7 @@ class GlobalDailyTask(StageMap):
             watered = False
         else:
             watered = self.confirm_watered(counter, button)
+        self.tend_flower()
         # One call rather than one per branch, so the screen cannot be left open by a path that forgets it.
         self.close_flower_screen()
         return watered
