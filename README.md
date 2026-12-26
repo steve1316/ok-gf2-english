@@ -171,6 +171,8 @@ done by hand first:
 All three stations share a single trip into the Crew Deck. Each walk is timed from the entrance, so
 after a station the bot walks back the way it came instead of leaving and re-entering.
 
+Before leaving, the bot opens the Recreation Point Progress popup and presses `Claim All`.
+
 ---
 
 ## 🔧 Troubleshooting

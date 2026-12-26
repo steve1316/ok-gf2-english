@@ -123,7 +123,7 @@ FLOWS = (
     # every flow that fights comes later - Start Loop waits out the whole in-game Loop, and Run Event
     # Supply auto-battles as well. Running this last spent the day's buffs on nothing.
     ('Crew Deck', 'crew_deck',
-     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen.\nWalks there on a timer, so the walk settings below may need adjusting.'),
+     'Visits the Crew Deck stations - Tea Time at the coffee machine, Delicious Cuisine at the kitchen.\nWalks there on a timer, so the walk settings below may need adjusting.\nIt then claims the Recreation Point rewards.'),
     ('Claim Free Packs', 'shopping',
      'Claims the shop supply boxes that are currently free.'),
     # Straight after the free packs, which leave the shop open for it rather than going home in between.
@@ -468,6 +468,12 @@ FOOD_BUFF_ICON = (0.0750, 0.8981, 0.0932, 0.9278)
 # The Android client draws the two icons larger and further right.
 ANDROID_DRINK_BUFF_ICON = (0.0691, 0.9128, 0.0889, 0.9480)
 ANDROID_FOOD_BUFF_ICON = (0.0971, 0.9128, 0.1169, 0.9480)
+
+# The Recreation Points button along the top of the deck, and the X of the popup it opens, on an emulator. PC has `F2` for the one and Esc for the other.
+RECREATION_KEY = 'f2'
+ANDROID_RECREATION_ICON = (0.621, 0.058)
+ANDROID_RECREATION_CLOSE = (0.924, 0.089)
+RECREATION_PROGRESS = re.compile(r'Recreation\s*Point', re.I)
 
 # What counts as lit. Across every Crew Deck frame kept so far a lit icon reads 0.55-0.68 blue and an
 # unlit one reads 0.00, at every size down to 960x540, so anything in between separates them with room
@@ -1635,7 +1641,39 @@ class GlobalDailyTask(StageMap):
                 self.log_info('Could not get back into the Crew Deck, skipping the rest.', notify=True)
                 self.leave_crew_deck()
                 return
+        self.claim_recreation_points()
         self.leave_crew_deck()
+
+    def claim_recreation_points(self):
+        """Collect the Recreation Point rewards from the popup the deck's top button opens, leaving the popup closed.
+
+        A station screen still up is backed out of by going out and back in.
+        """
+        def open_popup():
+            # PC hides the cursor on the deck, so the button's hotkey is pressed there rather than the button.
+            if self.is_adb():
+                self.click(*ANDROID_RECREATION_ICON)
+            else:
+                self.send_key(RECREATION_KEY)
+            return True
+
+        if not self.in_walkable_deck():
+            self.leave_crew_deck()
+            if not self.enter_crew_deck():
+                self.log_info('Recreation Points: could not get back into the Crew Deck, not claiming.', notify=True)
+                return
+        if not self.press_until(open_popup, RECREATION_PROGRESS, what='Recreation Points'):
+            self.log_info('Recreation Points: the popup did not open, not claiming.', notify=True)
+            self.dump_screen('crew_deck_no_recreation_popup')
+            return
+        if self.wait_click_ocr(match=CLAIM_ALL, box=self.box.bottom_left, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
+            self.wait_pop_up(time_out=5, count=2)
+        else:
+            self.log_info('Recreation Points: no Claim All button on the popup.')
+        if self.is_adb():
+            self.click(*ANDROID_RECREATION_CLOSE, after_sleep=1)
+        else:
+            self.back(after_sleep=1)
 
     def in_walkable_deck(self):
         """Whether the walkable Crew Deck is on screen, in one look.
