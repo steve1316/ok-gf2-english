@@ -1554,6 +1554,12 @@ class _Flower(_OnPC):
     close_flower_screen = GlobalDailyTask.close_flower_screen
     confirm_watered = GlobalDailyTask.confirm_watered
 
+    def claim_planting_rewards(self):
+        self.steps.append(('claim', list(self.clicked)))
+
+    def tend_flower(self):
+        self.steps.append(('tend', list(self.clicked)))
+
     def __init__(self, counter='0/1', has_button=True, walkable_after=0, after='1/1', covered=False):
         self.counter = counter
         # What the counter reads once Water has been pressed.
@@ -1564,6 +1570,8 @@ class _Flower(_OnPC):
         self.has_button = has_button
         self.walkable_after = walkable_after
         self.clicked = []
+        # The claim and tending steps in order, each with what had been clicked by then.
+        self.steps = []
         self.backs = 0
         self.logged = []
         self.dumped = []
@@ -1745,6 +1753,7 @@ class TestWaterFlower(unittest.TestCase):
         task = _Flower(counter='0/1')
         self.assertTrue(task.water_flower())
         self.assertEqual(['Water'], task.clicked)
+        self.assertEqual([('claim', []), ('tend', ['Water'])], task.steps)
 
     def test_it_does_not_water_twice_in_a_day(self):
         """The counter reads used-of-allowed, the same way the station prompts do, so 1/1 means today's watering is already gone."""

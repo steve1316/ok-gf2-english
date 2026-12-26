@@ -1675,16 +1675,31 @@ class GlobalDailyTask(StageMap):
             if not self.enter_crew_deck():
                 self.log_info('Recreation Points: could not get back into the Crew Deck, not claiming.', notify=True)
                 return
-        if not self.press_until(open_popup, RECREATION_PROGRESS, what='Recreation Points'):
-            self.log_info('Recreation Points: the popup did not open, not claiming.', notify=True)
-            self.dump_screen('crew_deck_no_recreation_popup')
+        self.claim_from_popup(open_popup, RECREATION_PROGRESS, self.box.bottom_left, ANDROID_RECREATION_CLOSE,
+                              'Recreation Points', 'crew_deck_no_recreation_popup')
+
+    def claim_from_popup(self, open_popup, arrival, claim_box, android_close, label, shot):
+        """Open a rewards popup, press its Claim All, and close it again.
+
+        Args:
+            open_popup: Presses whatever opens the popup, and returns True.
+            arrival: Text that shows the popup is up.
+            claim_box: Where the popup draws Claim All.
+            android_close: The popup's X on an emulator, as fractions of the frame. PC closes it with Esc.
+            label: What is being claimed, for the log.
+            shot: The screenshot name for a popup that never opened.
+        """
+        if not self.press_until(open_popup, arrival, what=label):
+            self.log_info(f'{label}: the popup did not open, not claiming.', notify=True)
+            self.dump_screen(shot)
             return
-        if self.wait_click_ocr(match=CLAIM_ALL, box=self.box.bottom_left, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
+        if self.wait_click_ocr(match=CLAIM_ALL, box=claim_box, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
             self.wait_pop_up(time_out=5, count=2)
+            self.log_info(f'{label}: pressed Claim All.', notify=True)
         else:
-            self.log_info('Recreation Points: no Claim All button on the popup.')
+            self.log_info(f'{label}: no Claim All button on the popup.')
         if self.is_adb():
-            self.click(*ANDROID_RECREATION_CLOSE, after_sleep=1)
+            self.click(*android_close, after_sleep=1)
         else:
             self.back(after_sleep=1)
 
@@ -1965,19 +1980,8 @@ class GlobalDailyTask(StageMap):
             self.click((banner[0].x / self.width) - PLANTING_ICON_OFFSET, (banner[0].y + banner[0].height / 2) / self.height)
             return True
 
-        if not self.press_until(open_popup, PLANTING_REWARDS, what='planting rewards'):
-            self.log_info('Water Flower: the planting rewards did not open, not claiming.', notify=True)
-            self.dump_screen('crew_deck_Water_Flower_no_rewards_popup')
-            return
-        if self.wait_click_ocr(match=CLAIM_ALL, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
-            self.wait_pop_up(time_out=5, count=2)
-            self.log_info('Water Flower: claimed the planting rewards.', notify=True)
-        else:
-            self.log_info('Water Flower: no Claim All button on the planting rewards.')
-        if self.is_adb():
-            self.click(*ANDROID_PLANTING_CLOSE, after_sleep=1)
-        else:
-            self.back(after_sleep=1)
+        self.claim_from_popup(open_popup, PLANTING_REWARDS, self.box.bottom_right, ANDROID_PLANTING_CLOSE,
+                              'Planting rewards', 'crew_deck_Water_Flower_no_rewards_popup')
 
     def tend_flower(self):
         """Have a Doll tend the flower when the button is unlocked, and skip the conversation that follows."""
@@ -1985,9 +1989,13 @@ class GlobalDailyTask(StageMap):
         # Watering covers the screen with an animation and sometimes Items Obtained, so the button is waited back first.
         self.wait_until(lambda: self.ocr(box=corner, match=INVITE_DOLL), post_action=lambda: self.wait_pop_up(time_out=5, count=1),
                         time_out=FLOWER_SETTLE_TIME_OUT)
-        if not self.wait_click_ocr(match=TEND_FLOWER, box=corner, time_out=2, after_sleep=2):
+        # One read is enough on a settled screen, so a locked button costs no wait.
+        unlocked = self.ocr(box=corner, match=TEND_FLOWER)
+        if not unlocked:
             self.log_info('Water Flower: tending the flower is not unlocked.')
             return
+        self.sleep(BUTTON_PAUSE)
+        self.click(unlocked[0], after_sleep=2)
         if not self.wait_click_ocr(match=CONFIRM_BUTTON, box=corner, time_out=SCREEN_SETTLE_TIME_OUT, after_sleep=2):
             self.log_info('Water Flower: no Confirm button to invite a Doll.', notify=True)
             self.dump_screen('crew_deck_Water_Flower_no_confirm')
