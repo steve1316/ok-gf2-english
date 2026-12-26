@@ -302,6 +302,9 @@ class StageMap(BaseGlobalTask):
             self.next_frame()
             boxes = self.ocr()
             action, box = stage_action(boxes, self.width, self.height)
+            # Art behind the title can spoil the whole-frame read of it (Iliad Part 2 read `Sto`), where a read of the title strip alone holds.
+            if action == 'wait' and presses and self.ocr(box=self.box_of_screen(*MAP_TITLE_BAND), match=MAP_TITLE):
+                action = 'map'
             maps = maps + 1 if action == 'map' else 0
             if action == 'press' and played:
                 # A panel once the stage has run is the next one's. Pressing it would play a stage nobody checked.
