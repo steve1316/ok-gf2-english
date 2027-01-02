@@ -44,7 +44,7 @@ PROCEED = re.compile(r'Proceed', re.I)
 # Collects everything a reward screen is holding. Used by both task modules, which had drifted to two
 # patterns - the looser of the two also matched a bare Claim, which is a different button on some screens.
 # Either l may come back as an I or a 1. On the emulator OCR reads this button as "Claim AlI" on most frames.
-CLAIM_ALL = re.compile(r'Claim A[li1]{2}', re.I)
+CLAIM_ALL = re.compile(r'Claim ?A[li1]{2}', re.I)
 DO_NOT_REMIND = re.compile(r'not remind|remind me', re.I)
 
 # The game's own Auto Mode, which plays a mode's remaining attempts out by itself. The event Supply stages and
@@ -1187,7 +1187,7 @@ class BaseGlobalTask(BaseGfTask):
         if not self.wait_until(lambda: self.is_main(recheck_time=recheck_time, esc=esc), time_out=time_out):
             raise Exception('Could not reach the game home screen. Start the bot from the home screen.')
 
-    def wait_pop_up(self, time_out=15, other=None, box=None, count=100):
+    def wait_pop_up(self, time_out=15, other=None, box=None, count=100, expected=False):
         """Dismiss reward and notice overlays until none are left.
 
         Args:
@@ -1195,6 +1195,7 @@ class BaseGlobalTask(BaseGfTask):
             other: Extra match patterns to treat as dismissable.
             box: Region to search. Defaults to the bottom half.
             count: Maximum number of overlays to dismiss.
+            expected: True when one is sure to come, so the first look waits for it with the whole of `time_out`.
         """
         if box is None:
             box = self.box.bottom
@@ -1202,15 +1203,15 @@ class BaseGlobalTask(BaseGfTask):
         if other:
             check += other if isinstance(other, list) else [other]
         deadline = time.time() + time_out
-        for _ in range(count):
+        for look in range(count):
             remaining = deadline - time.time()
             if remaining <= 0:
                 break
             # Each look gets a short timeout of its own rather than the whole remaining budget. Spending
             # the entire budget establishing that no overlay is left is what made this appear to hang for
             # fifteen seconds after the last one was already gone. `time_out` still caps the total.
-            found = self.wait_ocr(match=check, box=box, settle_time=POP_UP_SETTLE,
-                                  time_out=min(POP_UP_CHECK_TIME_OUT, remaining), raise_if_not_found=False)
+            budget = remaining if expected and look == 0 else min(POP_UP_CHECK_TIME_OUT, remaining)
+            found = self.wait_ocr(match=check, box=box, settle_time=POP_UP_SETTLE, time_out=budget, raise_if_not_found=False)
             if not found:
                 break
             # Overlays that say "click anywhere to exit" mean it. Clicking the instruction itself is the

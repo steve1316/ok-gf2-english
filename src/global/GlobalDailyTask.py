@@ -9,7 +9,7 @@ from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
 from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CENTRE_DIALOG, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, CONFIRM_BUTTON, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, TAB_BADGE_COLOUR
-from .StageMap import EVENT_BATTLE_TIME_OUT, MAP_TITLE_BAND, STAGE_LIMIT, STAGE_PANEL, STAGE_PIECE, STAGE_STEP, StageMap
+from .StageMap import ALREADY_CLEARED, EVENT_BATTLE_TIME_OUT, MAP_TITLE_BAND, STAGE_LIMIT, STAGE_PANEL, STAGE_PIECE, STAGE_STEP, StageMap
 
 class BannerList(NamedTuple):
     """Where one client draws the home screen's event banners, as fractions of the frame."""
@@ -233,13 +233,25 @@ WISHLIST_CATEGORIES = (
 
 # A category holding something shows a count in a badge to the right of its name and level with it. Reading
 # the rail once and opening only the categories that carry one costs a single look on a quiet day instead
-# of six. A badge missed by OCR therefore means a purchase missed, never a purchase made by mistake - what
+# of six. A missed badge therefore means a purchase missed, never a purchase made by mistake - what
 # is actually bought is decided by `PURCHASE_ALL` being on the category's own page.
 BADGE = re.compile(r'^\d+$')
 # How far apart a badge and its category's name may sit vertically, as a fraction of frame height. Generous
 # because the name wraps onto two lines and OCR returns whichever line it pleases, while the badge sits
 # level with the middle of both.
 BADGE_ROW_TOLERANCE = 0.04
+# The badge's yellow fill, about (240, 175, 22). Looked for as well as the number, because OCR skips a lone "1" and an emulator's rail cuts the last
+# badge off at its bottom edge. Green starts at 140 to leave out the orange glow on the open category.
+RAIL_BADGE_COLOUR = {'r': (220, 255), 'g': (140, 210), 'b': (0, 70)}
+# Where the badge sits, from the left of the category's name to this fraction of frame width, and this fraction of frame height down from its top. An
+# emulator's badge ends at 0.188 and its item list starts at 0.213. Its rows are 0.119 apart, so the height stays inside one row.
+RAIL_BADGE_RIGHT = 0.2
+RAIL_BADGE_HEIGHT = 0.06
+# On the 2027-01-01 emulator rail a whole badge fills about 0.03 of that area, the cut-off one 0.004, and a row without one 0.
+RAIL_BADGE_LIT_FRACTION = 0.002
+# The swipe that brings the foot of an emulator's rail into view, as x then start and end y. The rail only overhangs by about half a row, so this runs
+# well past its end and the same swipe reversed always lands back at the top.
+RAIL_SWIPE = (0.104, 0.685, 0.278)
 
 # The two buy buttons. "Purchase All" is only drawn on a category that has something in it, so its presence
 # is the check for whether there is anything to buy here - a spent category shows Sold Out rows and no
@@ -1133,7 +1145,28 @@ class GlobalDailyTask(StageMap):
         """Which Wishlist categories carry a count badge.
 
         Read off one look at the rail rather than by opening each category in turn. The badge sits to the right of its category's name and level with it, so
-        it is paired by position the same way `read_counter_under` pairs a counter with its heading.
+        it is paired by position the same way `read_counter_under` pairs a counter with its heading. The number or the badge's yellow is enough.
+
+        An emulator's rail is too tall for the screen, so there it is read again scrolled to its foot. It is scrolled back afterwards, because the foot
+        hides the first category's name and the caller presses categories by name.
+
+        Returns:
+            The patterns of the categories holding something, in rail order.
+        """
+        flagged = self.flagged_on_screen()
+        if self.is_adb():
+            x, low, high = RAIL_SWIPE
+            self.swipe_relative(x, low, x, high, duration=0.5)
+            self.sleep(PAGE_DRAW_PAUSE)
+            below = self.flagged_on_screen()
+            self.swipe_relative(x, high, x, low, duration=0.5)
+            self.sleep(PAGE_DRAW_PAUSE)
+            flagged = [category for category in WISHLIST_CATEGORIES if category in flagged or category in below]
+        self.log_info(f'Wishlist categories holding something: {[category.pattern for category in flagged] or "none"}')
+        return flagged
+
+    def flagged_on_screen(self):
+        """Which Wishlist categories carry a count badge in the part of the rail on screen now.
 
         Returns:
             The patterns of the categories holding something, in rail order.
@@ -1148,10 +1181,22 @@ class GlobalDailyTask(StageMap):
                 continue
             name = found[0]
             middle = name.y + name.height / 2
-            if any(badge.x > name.x and abs(badge.y + badge.height / 2 - middle) <= tolerance for badge in badges):
+            numbered = any(badge.x > name.x and abs(badge.y + badge.height / 2 - middle) <= tolerance for badge in badges)
+            if numbered or self.rail_badge_lit(name):
                 flagged.append(category)
-        self.log_info(f'Wishlist categories holding something: {[category.pattern for category in flagged] or "none"}')
         return flagged
+
+    def rail_badge_lit(self, name):
+        """Whether the yellow of a count badge shows on a Wishlist category's row.
+
+        Args:
+            name: The box OCR read the category's name into.
+
+        Returns:
+            True when enough of the row is badge yellow.
+        """
+        region = Box(x=name.x, y=name.y, to_x=int(self.width * RAIL_BADGE_RIGHT), to_y=int(name.y + self.height * RAIL_BADGE_HEIGHT))
+        return self.calculate_color_percentage(RAIL_BADGE_COLOUR, region) >= RAIL_BADGE_LIT_FRACTION
 
     def purchase_category(self, label):
         """Buy everything selected in the category that is open.
@@ -1182,7 +1227,8 @@ class GlobalDailyTask(StageMap):
             self.back(after_sleep=1)
             return False
         self.log_info(f'{label}: bought what was on the Wishlist')
-        self.wait_pop_up(time_out=5, count=2)
+        # The reward popup came 3 to 8 seconds after this on 2027-01-01, and one left up hides the rail from the next category.
+        self.wait_pop_up(time_out=15, count=2, expected=True)
         return True
 
     # //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1294,26 +1340,44 @@ class GlobalDailyTask(StageMap):
 
         The stage is not taken from under the chevron, since the Supply map stops scrolling before its last stages get there.
 
+        A cleared stage whose check mark was not recognised is closed and passed over, since events draw the mark differently. It costs no ticket.
+
         Args:
             tickets: How many event tickets are left.
 
         Returns:
             True when nothing is left that can be played, False when something was not understood.
         """
-        seen = set()
-        for _ in range(min(tickets, STAGE_LIMIT)):
-            self.sleep(PAGE_DRAW_PAUSE)
-            stage = self.open_stage_in_view()
-            if not stage:
-                # Looked at twice, since one read can lose a label.
-                self.sleep(PAGE_DRAW_PAUSE)
-                stage = self.open_stage_in_view()
+        seen, cleared, played = set(), set(), 0
+        for _ in range(STAGE_LIMIT):
+            if played >= tickets:
+                break
+            # Looked at twice, since one read can lose a label.
+            stage = self.next_supply_stage(cleared) or self.next_supply_stage(cleared)
             if not stage:
                 break
             self.log_info(f'first clearing Supply stage {stage.name}')
-            if not self.play_unplayed(stage, seen):
+            result = self.play_unplayed(stage, seen)
+            if not result:
                 return False
+            if result is ALREADY_CLEARED:
+                cleared.add(stage.name)
+                self.back()
+            else:
+                played += 1
         return True
+
+    def next_supply_stage(self, cleared):
+        """Let the Supply map draw, then find the next stage on it to first-clear.
+
+        Args:
+            cleared: Names of the labels found to be cleared despite showing no known check mark, to pass over.
+
+        Returns:
+            The stage's label Box, or None when none is showing.
+        """
+        self.sleep(PAGE_DRAW_PAUSE)
+        return self.open_stage_in_view([label for label in self.stage_labels() if label.name not in cleared])
 
     def read_part_band(self):
         """Read the part cards along the bottom of an event page.

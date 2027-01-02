@@ -37,6 +37,7 @@ class FakeMap:
     play_unplayed = Task.play_unplayed
     clear_from_spot = Task.clear_from_spot
     clear_supply = Task.clear_supply
+    next_supply_stage = Task.next_supply_stage
     clear_side_stages = Task.clear_side_stages
     auto_is_live = Task.auto_is_live
     width, height = 1920, 1080
@@ -145,10 +146,10 @@ class FakeMap:
 
 
 class LiveAutoMap(FakeMap):
-    """A map whose panels offer a live `Auto`, which is what a cleared stage looks like."""
+    """A map whose first stage is cleared with a check mark the bot does not know, so only its panel's live `Auto` says so."""
 
     def find_boxes(self, *args, **kwargs):
-        return [Box(1600, 1000, 80, 30, name='Auto')] if kwargs.get('match') is not None else []
+        return [Box(1600, 1000, 80, 30, name='Auto')] if kwargs.get('match') is not None and self.showing == 'AF-1' else []
 
     def calculate_color_percentage(self, *args):
         return 0.7
@@ -332,10 +333,11 @@ class TestSupply(unittest.TestCase):
             self.assertTrue(game.clear_supply(tickets))
             self.assertEqual(played, game.played)
 
-    def test_a_live_auto_is_not_pressed(self):
-        game = LiveAutoMap(supply_map(), 'AF-2')
-        self.assertFalse(game.clear_supply(6))
-        self.assertEqual([], game.played)
+    def test_a_stage_with_a_live_auto_is_passed_over(self):
+        """Giving up there left the rest of the map unplayed on 2026-12-31. The stage costs no ticket, so one still reaches the next."""
+        game = LiveAutoMap({**supply_map(), 'AF-1': (1, 0, 'open')}, 'AF-1')
+        self.assertTrue(game.clear_supply(1))
+        self.assertEqual((['AF-1', 'AF-2'], ['AF-2']), (game.opened, game.played))
 
 
 class TestPlayStage(unittest.TestCase):
@@ -434,6 +436,10 @@ class TestFrames(TaskTestCase):
         # As OCR once read a cleared stage's label: early and cut short, so the mark sat between the two places looked at.
         self.set_image('tests/images/story_tree_tick_cut.jpg')
         self.assertTrue(self.task.is_cleared(Box(614, 512, 108, 28, name='AA-1-')))
+        # An event whose check mark is white. The first stage was taken for an uncleared one on 2026-12-31.
+        self.set_image('tests/images/supply_map_white_check_android.jpg')
+        with mock.patch.object(self.task, 'is_adb', return_value=True):
+            self.assertEqual('CF-1-2', self.task.open_stage_in_view().name)
 
     def test_the_part_cards_are_read(self):
         for name, parts, locked in (('story_event_parts', [(1.0, 23, 100), (1.5, 1, 0)], [2.0]),

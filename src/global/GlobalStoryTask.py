@@ -19,6 +19,7 @@ from .BaseGlobalTask import first_counter
 from .GlobalDailyTask import BANNER_SLOTS
 from .GlobalDailyTask import open_part_links
 from .GlobalDailyTask import part_titles
+from .StageMap import ALREADY_CLEARED
 from .StageMap import MAP_TITLE_BAND
 from .StageMap import STAGE_LIMIT
 from .StageMap import STAGE_PANEL
@@ -244,7 +245,8 @@ class GlobalStoryTask(_SingleDailyFlow):
             True once it has been played. False when `play_unplayed` could not.
         """
         before = self.stars()
-        if not (played := self.play_unplayed(stage, seen)):
+        played = self.play_unplayed(stage, seen)
+        if not played or played is ALREADY_CLEARED:
             return False
         self.stages_played += 1
         self.tally(STAGES_PLAYED, self.stages_played)
