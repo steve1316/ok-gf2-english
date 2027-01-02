@@ -53,6 +53,14 @@ class TestGlobalMain(TaskTestCase):
     lang = Language.ENGLISH
     config = config
 
+    def test_an_emulators_wishlist_badges_and_claim_all_are_read(self):
+        """OCR reads neither the lone 1 nor the cut off badge, and loses the space in Claim All. Each of them cost a run on 2027-01-01."""
+        daily = importlib.import_module('src.global.GlobalDailyTask')
+        self.set_image('tests/images/wishlist_rail_android.jpg')
+        self.assertEqual(['Battlelog', 'Growth'], [pattern.pattern for pattern in self.task.flagged_on_screen()])
+        self.set_image('tests/images/crystal_collection_claim_all.jpg')
+        self.assertTrue(self.task.ocr(match=daily.CLAIM_ALL, box=self.task.box.bottom_right))
+
     def test_a_press_that_took_covers_both_water_bands_on_real_frames(self):
         """Captured around one live press. The counter band read blank on these, which is what raised the false warning."""
         daily = importlib.import_module('src.global.GlobalDailyTask')
@@ -2113,14 +2121,33 @@ class _Rail:
     """
 
     flagged_categories = GlobalDailyTask.flagged_categories
+    flagged_on_screen = GlobalDailyTask.flagged_on_screen
     height = 1080
 
-    def __init__(self, boxes):
-        self.boxes = boxes
+    def __init__(self, boxes, foot=None):
+        """Lay out the rail.
+
+        Args:
+            boxes: What OCR reads on the rail as it opens.
+            foot: What it reads once an emulator's rail is scrolled to its foot. None stands for the PC client, which does not scroll.
+        """
+        self.boxes, self.foot, self.scrolled = boxes, foot, False
         self.box = types.SimpleNamespace(left=None)
 
     def ocr(self, *args, **kwargs):
-        return self.boxes
+        return self.foot if self.scrolled else self.boxes
+
+    def is_adb(self):
+        return self.foot is not None
+
+    def swipe_relative(self, from_x, from_y, to_x, to_y, duration=0):
+        self.scrolled = to_y < from_y
+
+    def sleep(self, seconds):
+        pass
+
+    def rail_badge_lit(self, name):
+        return False
 
     def find_boxes(self, boxes, match=None, boundary=None):
         return find_boxes_by_name(boxes, match) if match else boxes
@@ -2192,6 +2219,12 @@ class TestWishlistBadges(unittest.TestCase):
         one_badge.append(Box(226, 376, 20, 24, name='9'))
         self.assertEqual(['Dispatch'], self.flagged(one_badge))
 
+    def test_the_foot_of_an_emulator_rail_is_read_and_scrolled_back(self):
+        """The rail is left at its top, since its foot hides the first category's name from the press that opens it."""
+        task = _Rail(self.rail(), foot=[Box(103, 776, 130, 34, name='Growth'), Box(335, 800, 26, 25, name='4')])
+        self.assertEqual(['Platoon', 'Dispatch', 'Battlelog', 'Growth'], [pattern.pattern for pattern in task.flagged_categories()])
+        self.assertFalse(task.scrolled)
+
 
 class TestWishlistButtons(unittest.TestCase):
     """The Wishlist is the one flow that spends, so what it is willing to press is worth pinning down."""
@@ -2241,6 +2274,22 @@ class TestWishlistCheckout(unittest.TestCase):
         task = _Checkout(self.dialog())
         self.assertTrue(task.purchase_category('Platoon'))
         self.assertEqual(0, task.backs)
+
+    def test_a_late_reward_popup_is_waited_for(self):
+        """One that came 8 seconds after the purchase covered the rail, so the next category went unbought on 2027-01-01."""
+        clock, shown = [0.0], [True]
+
+        def wait_ocr(time_out=0, **kwargs):
+            clock[0] += time_out
+            return [Box(900, 940, 100, 30, name='Click anywhere to exit')] if shown[0] and clock[0] >= 8 else None
+
+        task = _Checkout(self.dialog())
+        task.box.bottom, task.wait_ocr = None, wait_ocr
+        task.click = lambda *args, **kwargs: shown.__setitem__(0, False)
+        task.wait_pop_up = types.MethodType(GlobalDailyTask.wait_pop_up, task)
+        with mock.patch('time.time', lambda: clock[0]):
+            self.assertTrue(task.purchase_category('Battlelog'))
+        self.assertFalse(shown[0])
 
 
 class TestFlowOrder(unittest.TestCase):
