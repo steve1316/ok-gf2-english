@@ -54,6 +54,12 @@ CHECK_FROM_RIGHT = -0.005
 # The check is the game's orange. It covered 0.23 of the region on every cleared stage and 0.000 on every uncleared or locked one.
 CHECK_COLOUR = TAB_BADGE_COLOUR
 CHECK_MIN = 0.1
+# Unbound Peacebringer draws its check in white instead, seen on an emulator only. Where that sits: left and right from the label's right edge, top
+# and bottom from its vertical centre. White filled 0.145 of it on the cleared stage and at most 0.093 on every other event's stages. A bright
+# background showing through filled 0.396 or more, which is what the upper limit keeps out.
+ANDROID_WHITE_CHECK = (0.014, -0.062, 0.038, -0.030)
+WHITE_CHECK_COLOUR = {'r': (225, 255), 'g': (225, 255), 'b': (225, 255)}
+WHITE_CHECK_RANGE = (0.12, 0.25)
 # A locked stage's label is dimmed. The 95th percentile of its brightness read 87 to 89, against 228 on an unlocked one.
 LOCKED_BELOW = 160
 # The skip button of a dialogue, top right. A story dialogue also has `Skip All`, which the lookahead keeps out, and OCR reads the whole bar as one
@@ -104,6 +110,8 @@ ANDROID_CHECK_PAST = 0.03
 MAP_LOST_LOOKS = 10
 # How many stages one pass over a map plays at most. Part 1 has 24 along its main line alone.
 STAGE_LIMIT = 60
+# What `play_unplayed` hands back for a stage that turned out to be cleared already, its panel still open.
+ALREADY_CLEARED = object()
 
 
 class Played(NamedTuple):
@@ -240,8 +248,10 @@ class StageMap(BaseGlobalTask):
             label: The stage's label Box, from `stage_labels`.
 
         Returns:
-            True when the orange check is beside it.
+            True when the check is beside it, in orange or in white.
         """
+        if self.has_white_check(label):
+            return True
         top, bottom = CHECK_ROWS
         y = int(label.y + label.height / 2 + self.height * top)
         width, height = int(self.width * CHECK_WIDTH), int(self.height * (bottom - top))
@@ -249,6 +259,23 @@ class StageMap(BaseGlobalTask):
         # Half a window apart, so a mark between two windows still fills enough of one.
         starts = range(int(low), int(high) + width, width // 2)
         return any(self.calculate_color_percentage(CHECK_COLOUR, Box(x, y, width, height)) >= CHECK_MIN for x in starts)
+
+    def has_white_check(self, label):
+        """Whether a stage carries the white check mark some events use, which has only been measured on an emulator.
+
+        Args:
+            label: The stage's label Box, from `stage_labels`.
+
+        Returns:
+            True when the white check is beside it. Always False on the PC client.
+        """
+        if not self.is_adb():
+            return False
+        left, top, right, bottom = ANDROID_WHITE_CHECK
+        edge, middle = label.x + label.width, label.y + label.height / 2
+        region = Box(x=int(edge + self.width * left), y=int(middle + self.height * top), to_x=int(edge + self.width * right), to_y=int(middle + self.height * bottom))
+        low, high = WHITE_CHECK_RANGE
+        return region.x + region.width <= self.width and low <= self.calculate_color_percentage(WHITE_CHECK_COLOUR, region) <= high
 
     def is_locked(self, label):
         """Whether a stage cannot be opened yet.
@@ -392,7 +419,8 @@ class StageMap(BaseGlobalTask):
             seen: Titles of the stages already played on this pass, added to here.
 
         Returns:
-            A `Played`, or None when it would not open, offers no way to play it, has come round again, or did not finish.
+            A `Played`, `ALREADY_CLEARED` when the stage needs no playing, or None when it would not open, offers no way to play it, has come round again,
+            or did not finish.
         """
         if not self.open_panel(stage):
             return None
@@ -405,7 +433,7 @@ class StageMap(BaseGlobalTask):
         # A live Auto marks a cleared stage, which is refused before the press.
         if auto and self.auto_is_live(auto[0]):
             self.log_info(f'{title or stage.name} offers a live Auto, so it is cleared already, not playing it')
-            return None
+            return ALREADY_CLEARED
         if title in seen:
             # An unreadable title is remembered too, so a second one stops the part rather than replaying a stage for ever.
             self.log_info(f'{title or "an unnamed stage"} may have been played with no check mark, not playing it again')

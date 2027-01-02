@@ -9,7 +9,7 @@ from src.region import GLOBAL_CHECKS_GROUP, GLOBAL_CHECKS_ICON
 from src.task_icons import ORANGE, two_tone
 
 from .BaseGlobalTask import AUTO, BUTTON_PAUSE, CANCEL, CENTRE_DIALOG, CLAIM_ALL, CLICK_ANYWHERE, CONFIRM, CONFIRM_BUTTON, COUNTER, CREW_DECK, PAGE_DRAW_PAUSE, PROCEED, REWARDS_AT_START, SHOP, SKIP, TAB_BADGE_COLOUR
-from .StageMap import EVENT_BATTLE_TIME_OUT, MAP_TITLE_BAND, STAGE_LIMIT, STAGE_PANEL, STAGE_PIECE, STAGE_STEP, StageMap
+from .StageMap import ALREADY_CLEARED, EVENT_BATTLE_TIME_OUT, MAP_TITLE_BAND, STAGE_LIMIT, STAGE_PANEL, STAGE_PIECE, STAGE_STEP, StageMap
 
 class BannerList(NamedTuple):
     """Where one client draws the home screen's event banners, as fractions of the frame."""
@@ -1300,18 +1300,17 @@ class GlobalDailyTask(StageMap):
         Returns:
             True when nothing is left that can be played, False when something was not understood.
         """
-        seen = set()
-        for _ in range(min(tickets, STAGE_LIMIT)):
-            self.sleep(PAGE_DRAW_PAUSE)
-            stage = self.open_stage_in_view()
-            if not stage:
-                # Looked at twice, since one read can lose a label.
-                self.sleep(PAGE_DRAW_PAUSE)
-                stage = self.open_stage_in_view()
+        seen, cleared, played = set(), set(), 0
+        for _ in range(STAGE_LIMIT):
+            if played >= tickets:
+                break
+            # Looked at twice, since one read can lose a label.
+            stage = self.next_supply_stage(cleared) or self.next_supply_stage(cleared)
             if not stage:
                 break
             self.log_info(f'first clearing Supply stage {stage.name}')
-            if not self.play_unplayed(stage, seen):
+            result = self.play_unplayed(stage, seen)
+            if not result:
                 return False
         return True
 
@@ -1340,6 +1339,8 @@ class GlobalDailyTask(StageMap):
         if self.wait_page(EVENT_PAGE, box=self.box.bottom_right, time_out=SCREEN_SETTLE_TIME_OUT, pause=EVENT_PAGE_DRAW_PAUSE, log=True):
             return True
         return self.stop_flow(f'No event banner in slot {slot} on the home screen, skipping.', dump=f'no_event_banner_slot_{slot}')
+        A cleared stage whose check mark was not recognised is closed and passed over, since events draw the mark differently. It costs no ticket.
+
 
     def no_event_tickets(self):
         """Whether the event has no tickets left, confirmed rather than believed on one look.
@@ -1359,8 +1360,25 @@ class GlobalDailyTask(StageMap):
 
     def event_tickets(self):
         """How many event tickets are left, read off the top-right corner of the event page.
+            if result is ALREADY_CLEARED:
+                cleared.add(stage.name)
+                self.back()
+            else:
+                played += 1
 
         Returns:
+    def next_supply_stage(self, cleared):
+        """Let the Supply map draw, then find the next stage on it to first-clear.
+
+        Args:
+            cleared: Names of the labels found to be cleared despite showing no known check mark, to pass over.
+
+        Returns:
+            The stage's label Box, or None when none is showing.
+        """
+        self.sleep(PAGE_DRAW_PAUSE)
+        return self.open_stage_in_view([label for label in self.stage_labels() if label.name not in cleared])
+
             The count, or None when it could not be read - in which case the caller should go ahead, since an unreadable count is not evidence of an empty
             one.
         """
